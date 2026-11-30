@@ -7,12 +7,14 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { ScriptSyncer, SshError, agentCommand, explainSshFailure, runAgent, streamSsh } from './ssh.mjs';
+import { runLocalProxySpeedtest } from './speedtest.mjs';
 import { listSshHosts } from './sshconfig.mjs';
 import { ServerStore } from './store.mjs';
 import { TERMINAL_MODES, attachTerminal } from './terminal.mjs';
 import {
   isValidRunAction,
   validateAnswers,
+  validateSpeedtest,
   isValidProtocol,
   isValidServiceAction,
   isValidUnit,
@@ -275,6 +277,62 @@ export function createApp({ store, syncer, token, sshHosts = listSshHosts, strea
         await syncer.ensure(server);
         const { stdout } = await runAgent(server, ['logs', unit, String(lines)]);
         sendJson(res, 200, { output: stdout });
+      });
+    }],
+    ['POST', /^\/api\/servers\/([\w-]+)\/speedtest$/, async (req, res, [id]) => {
+      const body = await readJson(req);
+      const parsed = validateSpeedtest(body);
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      await withServer(id, res, async (server) => {
+        const { mode, preset, durationSec, concurrency, url } = parsed.value;
+        if (mode === 'direct') await syncer.ensure(server);
+        res.writeHead(200, {
+          'content-type': 'application/x-ndjson; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        });
+        const ac = new AbortController();
+        res.on('close', () => {
+          if (!res.writableEnded) ac.abort();
+        });
+        const emit = (ev) => {
+          if (!res.writableEnded) res.write(`${JSON.stringify(ev)}\n`);
+        };
+        if (mode === 'proxy') {
+          try {
+            await runLocalProxySpeedtest(server, { preset, durationSec, concurrency, url, onEvent: emit, signal: ac.signal });
+          } catch (err) {
+            if (err.name !== 'AbortError') emit({ type: 'error', stage: 'tunnel', message: err.message });
+          }
+          if (!res.writableEnded) res.end();
+          return;
+        }
+        const directUrl =
+          preset === 'custom'
+            ? url
+            : preset === 'apple'
+              ? 'https://mensura.cdn-apple.com/api/v1/gm/large'
+              : '';
+        const args = ['speedtest', '50', preset === 'cloudflare' ? '20' : '0', ...(directUrl ? [directUrl] : [])];
+        let result;
+        try {
+          result = await stream(server, agentCommand(args), {
+            timeoutMs: 120_000,
+            signal: ac.signal,
+            onData: (chunk) => {
+              if (!res.writableEnded) res.write(chunk);
+            },
+          });
+        } catch (err) {
+          emit({ type: 'error', stage: 'ssh', message: err.message });
+          result = { code: -1, stderr: '' };
+        }
+        if (!res.writableEnded) {
+          if (result.code === 255) {
+            emit({ type: 'error', stage: 'ssh', message: explainSshFailure(255, result.stderr) });
+          }
+          res.end();
+        }
       });
     }],
   ];

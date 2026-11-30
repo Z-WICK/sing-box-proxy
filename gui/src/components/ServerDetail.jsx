@@ -5,6 +5,7 @@ import ActionDialog from './ActionDialog.jsx';
 import ActionsPanel from './ActionsPanel.jsx';
 import OutputModal from './OutputModal.jsx';
 import ParamsModal from './ParamsModal.jsx';
+import SpeedTestModal from './SpeedTestModal.jsx';
 import StatusDot, { HEALTH_LABELS, serverHealth } from './StatusDot.jsx';
 import TerminalPanel from './TerminalPanel.jsx';
 
@@ -34,6 +35,7 @@ export default function ServerDetail({ server, status, notify, onRefresh, onEdit
   const [action, setAction] = useState(null); // { id, installed }
   const [busy, setBusy] = useState(''); // `${unit}:${action}`
   const [syncing, setSyncing] = useState(false);
+  const [speedtesting, setSpeedtesting] = useState(false);
   const tabRefs = useRef({});
   const [indicator, setIndicator] = useState({ left: 0, width: 0, ready: false });
 
@@ -104,6 +106,10 @@ export default function ServerDetail({ server, status, notify, onRefresh, onEdit
           <p className="detail-addr mono">{address}</p>
         </div>
         <div className="actions">
+          <button type="button" className="btn" onClick={() => setSpeedtesting(true)} title="使用 Cloudflare（Surge 默认）测试服务器延迟与带宽">
+            <Icon name="gauge" />
+            测速
+          </button>
           <button type="button" className="btn" onClick={onRefresh} disabled={status?.loading}>
             <Icon name="refresh" className={status?.loading ? 'spin' : ''} />
             {status?.loading ? '检测中' : '重新检测'}
@@ -328,6 +334,7 @@ export default function ServerDetail({ server, status, notify, onRefresh, onEdit
       )}
       {output?.kind === 'params' && <ParamsModal {...output} onClose={() => setOutput(null)} />}
       {output && output.kind !== 'params' && <OutputModal {...output} onClose={() => setOutput(null)} />}
+      {speedtesting && <SpeedTestModal server={server} onClose={() => setSpeedtesting(false)} />}
     </div>
   );
 }

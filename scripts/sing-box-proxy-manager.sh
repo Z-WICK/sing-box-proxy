@@ -84,6 +84,64 @@ validate_service_name() {
   [[ "$service_name" =~ ^[A-Za-z0-9_.@-]+$ ]]
 }
 
+yaml_quote() {
+  local text="$1"
+  text="${text//\\/\\\\}"
+  text="${text//\"/\\\"}"
+  printf '"%s"' "$text"
+}
+
+print_stash_yaml_sections() {
+  local stash_file="$1"
+  [[ -n "$stash_file" && -f "$stash_file" ]] || return 0
+
+  local node_yaml
+  node_yaml="$(STASH_FILE="$stash_file" python3 - <<'PY'
+import os
+
+with open(os.environ['STASH_FILE'], 'r', encoding='utf-8') as fp:
+    lines = fp.read().splitlines()
+
+in_proxies = False
+out = []
+for line in lines:
+    if line == 'proxies:':
+        in_proxies = True
+        continue
+    if in_proxies:
+        if line and not line.startswith(' '):
+            break
+        if line.startswith('  '):
+            out.append(line[2:])
+        elif line == '':
+            if out:
+                break
+
+print('\n'.join(out).rstrip())
+PY
+)"
+
+  if [[ -n "$node_yaml" ]]; then
+    printf "  节点配置    :\n"
+    printf "  \`\`\`yaml\n"
+    while IFS= read -r line; do
+      printf "  %s\n" "$line"
+    done <<< "$node_yaml"
+    printf "  \`\`\`\n"
+  fi
+
+  printf "  完整配置    :\n"
+  printf "  \`\`\`yaml\n"
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then
+      printf "  %s\n" "$line"
+    else
+      printf "\n"
+    fi
+  done < "$stash_file"
+  printf "  \`\`\`\n"
+}
+
 info() {
   printf "%b[INFO]%b %s\n" "$COLOR_BLUE" "$COLOR_RESET" "$*" >&2
 }
@@ -1770,6 +1828,262 @@ agent_run() {
   ok "操作完成: ${action}"
 }
 
+agent_speedtest() {
+  local download_mb="${1:-25}"
+  local upload_mb="${2:-10}"
+  local custom_url="${3:-}"
+
+  if [[ ! "$download_mb" =~ ^[0-9]+$ ]] || (( download_mb < 1 || download_mb > 200 )); then
+    die "下载测试大小不合法: ${download_mb}（允许 1-200 MB）"
+  fi
+  if [[ ! "$upload_mb" =~ ^[0-9]+$ ]] || (( upload_mb < 0 || upload_mb > 100 )); then
+    die "上传测试大小不合法: ${upload_mb}（允许 0-100 MB）"
+  fi
+  if [[ -n "$custom_url" && ! "$custom_url" =~ ^https?://[^[:space:]]+$ ]]; then
+    die "测速地址不合法: ${custom_url}"
+  fi
+
+  local provider="cloudflare"
+  local cf_ua="Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+  local ping_url="https://speed.cloudflare.com/__down?bytes=0"
+  local down_bytes=$((download_mb * 1000000))
+  local down_url="https://speed.cloudflare.com/__down?bytes=${down_bytes}"
+  local up_bytes=$((upload_mb * 1000000))
+  local up_url="https://speed.cloudflare.com/__up"
+
+  if [[ -n "$custom_url" ]]; then
+    provider="custom"
+    ping_url="$custom_url"
+    down_url="$custom_url"
+    upload_mb=0
+    up_bytes=0
+  fi
+
+  printf '{"type":"start","provider":%s,"downloadMb":%s,"uploadMb":%s,"url":%s}\n' \
+    "$(agent_json_string "$provider")" "$download_mb" "$upload_mb" "$(agent_json_string "$down_url")"
+
+  # 1. Cloudflare 节点与出口信息
+  if [[ "$provider" == "cloudflare" ]]; then
+    printf '{"type":"stage","stage":"meta"}\n'
+    local meta_json
+    meta_json="$(command curl -fsSL --connect-timeout 6 --max-time 8 \
+      -A "$cf_ua" -H "Referer: https://speed.cloudflare.com/" -H "Origin: https://speed.cloudflare.com" \
+      "https://speed.cloudflare.com/meta" 2>/dev/null | tr -d '\r\n' || true)"
+    if [[ "$meta_json" == \{*\} ]]; then
+      printf '{"type":"meta","data":%s}\n' "$meta_json"
+    fi
+  fi
+
+  # 2. 延迟与抖动（5 次采样）
+  printf '{"type":"stage","stage":"latency"}\n'
+  local i ping_out http_code ttfb_sec ms_val samples_str=""
+  for i in 1 2 3 4 5; do
+    if [[ "$provider" == "cloudflare" ]]; then
+      ping_out="$(command curl -sS -o /dev/null --connect-timeout 6 --max-time 10 \
+        -A "$cf_ua" -H "Referer: https://speed.cloudflare.com/" \
+        -w '%{http_code} %{time_starttransfer}' "$ping_url" 2>/dev/null || printf '000 0')"
+    else
+      ping_out="$(command curl -sS -I -o /dev/null --connect-timeout 6 --max-time 10 -A "$cf_ua" -w '%{http_code} %{time_starttransfer}' "$ping_url" 2>/dev/null || printf '000 0')"
+    fi
+    http_code="${ping_out%% *}"
+    ttfb_sec="${ping_out#* }"
+    if [[ "$http_code" =~ ^[23] ]]; then
+      ms_val="$(awk -v s="$ttfb_sec" 'BEGIN { printf "%.1f", s * 1000 }')"
+      samples_str="${samples_str}${samples_str:+ }${ms_val}"
+      printf '{"type":"ping","index":%d,"total":5,"ms":%s,"ok":true}\n' "$i" "$ms_val"
+    else
+      printf '{"type":"ping","index":%d,"total":5,"ms":null,"ok":false,"code":%s}\n' "$i" "$(agent_json_string "$http_code")"
+    fi
+  done
+
+  if [[ -n "$samples_str" ]]; then
+    awk -v list="$samples_str" 'BEGIN {
+      n = split(list, a, " ");
+      min = a[1] + 0; max = a[1] + 0; sum = 0; jsum = 0;
+      for (i = 1; i <= n; i++) {
+        v = a[i] + 0;
+        if (v < min) min = v;
+        if (v > max) max = v;
+        sum += v;
+        if (i > 1) {
+          d = v - (a[i-1] + 0);
+          if (d < 0) d = -d;
+          jsum += d;
+        }
+      }
+      avg = sum / n;
+      jit = (n > 1) ? (jsum / (n - 1)) : 0;
+      printf "{\"type\":\"latency\",\"minMs\":%.1f,\"avgMs\":%.1f,\"maxMs\":%.1f,\"jitterMs\":%.1f,\"okCount\":%d,\"total\":5}\n", min, avg, max, jit, n;
+    }'
+  else
+    printf '{"type":"latency","minMs":null,"avgMs":null,"maxMs":null,"jitterMs":null,"okCount":0,"total":5}\n'
+  fi
+
+  # 3. 下载测速
+  printf '{"type":"stage","stage":"download","targetBytes":%d}\n' "$down_bytes"
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$down_url" "$down_bytes" "$provider" "$cf_ua" <<'PY'
+import json, subprocess, sys, time
+
+url, target, provider, ua = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4]
+t0 = time.monotonic()
+last_t = t0
+last_b = 0
+total = 0
+
+cmd = ["curl", "-fsSL", "--connect-timeout", "8", "--max-time", "45", "-A", ua]
+if provider == "cloudflare":
+    cmd += ["-H", "Referer: https://speed.cloudflare.com/", "-H", "Origin: https://speed.cloudflare.com"]
+cmd.append(url)
+
+proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+try:
+    while True:
+        chunk = proc.stdout.read(65536)
+        if not chunk:
+            break
+        total += len(chunk)
+        now = time.monotonic()
+        dt = now - last_t
+        if dt >= 0.08:
+            elapsed = now - t0
+            mbps = (total * 8.0) / (elapsed * 1_000_000.0) if elapsed > 0 else 0.0
+            inst = ((total - last_b) * 8.0) / (dt * 1_000_000.0) if dt > 0 else 0.0
+            print(json.dumps({
+                "type": "download_progress",
+                "bytes": total,
+                "targetBytes": target,
+                "elapsedMs": round(elapsed * 1000),
+                "mbps": round(mbps, 2),
+                "instantMbps": round(inst, 2),
+            }), flush=True)
+            last_t = now
+            last_b = total
+finally:
+    err = proc.stderr.read().decode("utf-8", "replace").strip()
+    code = proc.wait()
+
+elapsed = max(time.monotonic() - t0, 0.001)
+if code != 0 or total == 0:
+    print(json.dumps({"type": "error", "stage": "download", "message": err or f"下载失败 (exit {code})"}), flush=True)
+else:
+    mbps = (total * 8.0) / (elapsed * 1_000_000.0)
+    mbs = total / (elapsed * 1_000_000.0)
+    print(json.dumps({
+        "type": "download",
+        "bytes": total,
+        "elapsedMs": round(elapsed * 1000),
+        "mbps": round(mbps, 2),
+        "mbs": round(mbs, 2),
+    }), flush=True)
+PY
+  else
+    local down_out dl_bytes dl_time dl_speed
+    down_out="$(command curl -fsSL --connect-timeout 8 --max-time 45 \
+      -A "$cf_ua" -H "Referer: https://speed.cloudflare.com/" -H "Origin: https://speed.cloudflare.com" \
+      -o /dev/null -w '%{size_download} %{time_total} %{speed_download}' "$down_url" 2>/dev/null || true)"
+    if [[ -n "$down_out" ]]; then
+      read -r dl_bytes dl_time dl_speed <<< "$down_out"
+      awk -v b="$dl_bytes" -v t="$dl_time" -v s="$dl_speed" 'BEGIN {
+        mbps = (s * 8.0) / 1000000.0;
+        mbs = s / 1000000.0;
+        printf "{\"type\":\"download\",\"bytes\":%.0f,\"elapsedMs\":%.0f,\"mbps\":%.2f,\"mbs\":%.2f}\n", b, t * 1000, mbps, mbs;
+      }'
+    else
+      printf '{"type":"error","stage":"download","message":"下载测速失败"}\n'
+    fi
+  fi
+
+  # 4. 上传测速（仅 Cloudflare 默认模式）
+  if (( upload_mb > 0 )); then
+    printf '{"type":"stage","stage":"upload","targetBytes":%d}\n' "$up_bytes"
+    if command -v python3 >/dev/null 2>&1; then
+      python3 - "$up_url" "$up_bytes" "$cf_ua" <<'PY'
+import json, subprocess, sys, time
+
+url, target, ua = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+block = b"\x00" * 65536
+sent = 0
+t0 = time.monotonic()
+last_t = t0
+last_b = 0
+
+proc = subprocess.Popen(
+    [
+        "curl", "-fsS", "--connect-timeout", "8", "--max-time", "45",
+        "-A", ua,
+        "-H", "Referer: https://speed.cloudflare.com/",
+        "-H", "Origin: https://speed.cloudflare.com",
+        "-X", "POST",
+        "-H", "Content-Type: application/octet-stream",
+        "-H", f"Content-Length: {target}",
+        "--data-binary", "@-",
+        "-o", "/dev/null",
+        url,
+    ],
+    stdin=subprocess.PIPE,
+    stderr=subprocess.PIPE,
+)
+try:
+    while sent < target:
+        n = min(len(block), target - sent)
+        proc.stdin.write(block[:n])
+        sent += n
+        now = time.monotonic()
+        dt = now - last_t
+        if dt >= 0.08:
+            elapsed = now - t0
+            mbps = (sent * 8.0) / (elapsed * 1_000_000.0) if elapsed > 0 else 0.0
+            inst = ((sent - last_b) * 8.0) / (dt * 1_000_000.0) if dt > 0 else 0.0
+            print(json.dumps({
+                "type": "upload_progress",
+                "bytes": sent,
+                "targetBytes": target,
+                "elapsedMs": round(elapsed * 1000),
+                "mbps": round(mbps, 2),
+                "instantMbps": round(inst, 2),
+            }), flush=True)
+            last_t = now
+            last_b = sent
+    proc.stdin.close()
+except BrokenPipeError:
+    pass
+
+err = proc.stderr.read().decode("utf-8", "replace").strip()
+code = proc.wait()
+elapsed = max(time.monotonic() - t0, 0.001)
+if code != 0:
+    print(json.dumps({"type": "error", "stage": "upload", "message": err or f"上传失败 (exit {code})"}), flush=True)
+else:
+    mbps = (sent * 8.0) / (elapsed * 1_000_000.0)
+    mbs = sent / (elapsed * 1_000_000.0)
+    print(json.dumps({
+        "type": "upload",
+        "bytes": sent,
+        "elapsedMs": round(elapsed * 1000),
+        "mbps": round(mbps, 2),
+        "mbs": round(mbs, 2),
+    }), flush=True)
+PY
+    else
+      local up_out ul_bytes ul_time ul_speed
+      up_out="$(dd if=/dev/zero bs=1000000 count="$upload_mb" 2>/dev/null | command curl -fsS --connect-timeout 8 --max-time 45 -A "$cf_ua" -H "Referer: https://speed.cloudflare.com/" -H "Origin: https://speed.cloudflare.com" -X POST -H 'Content-Type: application/octet-stream' --data-binary @- -o /dev/null -w '%{size_upload} %{time_total} %{speed_upload}' "$up_url" 2>/dev/null || true)"
+      if [[ -n "$up_out" ]]; then
+        read -r ul_bytes ul_time ul_speed <<< "$up_out"
+        awk -v b="$ul_bytes" -v t="$ul_time" -v s="$ul_speed" 'BEGIN {
+          mbps = (s * 8.0) / 1000000.0;
+          mbs = s / 1000000.0;
+          printf "{\"type\":\"upload\",\"bytes\":%.0f,\"elapsedMs\":%.0f,\"mbps\":%.2f,\"mbs\":%.2f}\n", b, t * 1000, mbps, mbs;
+        }'
+      else
+        printf '{"type":"error","stage":"upload","message":"上传测速失败"}\n'
+      fi
+    fi
+  fi
+
+  printf '{"type":"done"}\n'
+}
+
 agent_usage() {
   cat <<'USAGE'
 用法: sing-box-proxy-manager.sh --agent <command> [args]
@@ -1778,6 +2092,8 @@ agent_usage() {
   params <protocol> [unit]     输出协议参数 (anytls|vless_reality|socks5|snell|trusttunnel)
   service <unit> <action>      start|stop|restart|enable|disable
   logs <unit> [lines]          输出 journalctl 日志
+  speedtest [down_mb] [up_mb] [url]
+                               执行 Cloudflare（同 Surge 默认）或自定义 URL 测速，按 NDJSON 流式输出
   run <action> [--answers-stdin]
                                非交互执行安装/配置/卸载等操作，答案从 stdin 按 key=value 逐行读取
   menu                         进入交互菜单（用于图形控制台的终端）
@@ -1801,6 +2117,7 @@ agent_main() {
     params) agent_params "$@" ;;
     service) agent_service "$@" ;;
     logs) agent_logs "$@" ;;
+    speedtest) agent_speedtest "$@" ;;
     run) agent_run "$@" ;;
     menu) main_menu ;;
     ""|help|-h|--help) agent_usage ;;

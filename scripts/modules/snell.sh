@@ -23,6 +23,7 @@
 : "${SNELL_DEFAULT_MODE:=default}"
 : "${SNELL_DEFAULT_DNS_IP_PREFERENCE:=default}"
 : "${SNELL_TFO_SYSCTL_PATH:=/etc/sysctl.d/99-snell-tfo.conf}"
+: "${CLIENT_IMPORT_DIR:=${DATA_DIR}/client-import}"
 
 register_snell_menu_items() {
   register_protocol_menu_item "Snell" "配置向导" "snell_wizard_flow"
@@ -996,6 +997,8 @@ show_snell_parameters_for_service() {
   node_name="Snell-${service_base}"
   client_port="$(resolve_snell_client_port "$port")"
   surge_line="$(build_snell_surge_line "$node_name" "$client_server" "$client_port" "$psk" "$protocol_version" "$tfo" "$obfs" "$obfs_host" "$mode")"
+  local stash_file
+  stash_file="$(write_snell_stash_profile "$service_name" "$node_name" "$client_server" "$client_port" "$psk" "$protocol_version" "$obfs" "$obfs_host")"
   active_state="$(systemctl is-active "$service_name" 2>/dev/null || true)"
   enabled_state="$(systemctl is-enabled "$service_name" 2>/dev/null || true)"
 
@@ -1033,6 +1036,62 @@ show_snell_parameters_for_service() {
 
   printf "\nSurge 配置：\n"
   printf "  %s\n" "$surge_line"
+
+  printf "\nStash:\n"
+  printf "  配置文件    : %s\n" "$stash_file"
+  print_stash_yaml_sections "$stash_file"
+}
+
+write_snell_stash_profile() {
+  local service_name="$1"
+  local proxy_name="$2"
+  local server="$3"
+  local port="$4"
+  local psk="$5"
+  local protocol_version="$6"
+  local obfs="$7"
+  local obfs_host="$8"
+
+  local service_base stash_file
+  service_base="${service_name%.service}"
+  stash_file="${CLIENT_IMPORT_DIR}/${service_base}.stash.yaml"
+  mkdir -p "$CLIENT_IMPORT_DIR"
+
+  local proxy_yaml server_yaml psk_yaml obfs_yaml obfs_host_yaml
+  proxy_yaml="$(yaml_quote "$proxy_name")"
+  server_yaml="$(yaml_quote "$server")"
+  psk_yaml="$(yaml_quote "$psk")"
+
+  {
+    printf "mode: rule\n"
+    printf "log-level: info\n\n"
+    printf "proxies:\n"
+    printf "  - name: %s\n" "$proxy_yaml"
+    printf "    type: snell\n"
+    printf "    server: %s\n" "$server_yaml"
+    printf "    port: %s\n" "$port"
+    printf "    psk: %s\n" "$psk_yaml"
+    printf "    version: %s\n" "$protocol_version"
+    if [[ "$protocol_version" != "6" && "$obfs" != "off" && -n "$obfs" ]]; then
+      obfs_yaml="$(yaml_quote "$obfs")"
+      printf "    obfs-opts:\n"
+      printf "      mode: %s\n" "$obfs_yaml"
+      if [[ -n "$obfs_host" ]]; then
+        obfs_host_yaml="$(yaml_quote "$obfs_host")"
+        printf "      host: %s\n" "$obfs_host_yaml"
+      fi
+    fi
+    printf "\nproxy-groups:\n"
+    printf "  - name: PROXY\n"
+    printf "    type: select\n"
+    printf "    proxies:\n"
+    printf "      - %s\n" "$proxy_yaml"
+    printf "      - DIRECT\n"
+    printf "\nrules:\n"
+    printf "  - MATCH,PROXY\n"
+  } > "$stash_file"
+
+  printf "%s" "$stash_file"
 }
 
 show_snell_parameters_flow() {
@@ -1382,6 +1441,13 @@ uninstall_snell_flow() {
   if prompt_yes_no "删除 Snell 配置目录 ${SNELL_CONFIG_DIR}？" "n" delete_config_dir; then
     rm -rf "$SNELL_CONFIG_DIR"
     ok "已删除 Snell 配置目录: ${SNELL_CONFIG_DIR}"
+  fi
+
+  local snell_stash_file
+  snell_stash_file="${CLIENT_IMPORT_DIR}/${SNELL_SERVICE_NAME%.service}.stash.yaml"
+  if [[ -f "$snell_stash_file" ]]; then
+    rm -f "$snell_stash_file"
+    ok "已删除客户端导入文件: ${snell_stash_file}"
   fi
 
   systemctl daemon-reload

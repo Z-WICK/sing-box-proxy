@@ -133,7 +133,7 @@ export function runSsh(server, remoteCommand, { input = null, timeoutMs = 120_00
 }
 
 /** 执行远端命令并把 stdout/stderr 实时交给 onData，返回退出码。 */
-export function streamSsh(server, remoteCommand, { input = null, onData, timeoutMs = 20 * 60_000 } = {}) {
+export function streamSsh(server, remoteCommand, { input = null, onData, timeoutMs = 20 * 60_000, signal = null } = {}) {
   return new Promise((resolve, reject) => {
     let child;
     try {
@@ -144,6 +144,11 @@ export function streamSsh(server, remoteCommand, { input = null, onData, timeout
     }
     const errTail = [];
     const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+    const onAbort = () => child.kill('SIGTERM');
+    if (signal) {
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+    }
     child.stdout.on('data', (chunk) => onData(chunk));
     child.stderr.on('data', (chunk) => {
       errTail.push(chunk);
@@ -152,10 +157,12 @@ export function streamSsh(server, remoteCommand, { input = null, onData, timeout
     });
     child.on('error', (err) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       reject(err.code === 'ENOENT' ? new Error('本机未找到 ssh 命令') : err);
     });
     child.on('close', (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve({ code: code ?? -1, stderr: Buffer.concat(errTail).toString('utf8') });
     });
     child.stdin.on('error', () => {});

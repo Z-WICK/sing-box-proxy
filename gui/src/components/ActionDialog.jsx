@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ACTIONS, buildAnswers, initialValues, validateForm, visibleFields } from '../actions.js';
 import { runAction, stripAnsi } from '../api.js';
 import Icon from './Icon.jsx';
@@ -115,7 +116,7 @@ export default function ActionDialog({ server, actionId, installed, onClose, onF
   const lines = log.split('\n').map((line) => line.split('\r').filter(Boolean).pop() ?? '');
   const lastError = [...lines].reverse().find((l) => /^\[ERR \]/.test(l));
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && phase === 'form' && onClose()}>
       <div className={`modal action-modal ${action.danger ? 'danger' : ''}`} role="dialog" aria-modal="true" aria-label={action.title}>
         <div className="modal-head">
@@ -208,6 +209,7 @@ export default function ActionDialog({ server, actionId, installed, onClose, onF
           </>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

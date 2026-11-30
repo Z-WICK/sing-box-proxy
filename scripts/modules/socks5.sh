@@ -9,6 +9,7 @@
 : "${SOCKS5_DEFAULT_USERNAME:=proxy}"
 : "${SOCKS5_METADATA_DIR:=/etc/sing-box/socks5-meta}"
 : "${SOCKS5_LEGACY_METADATA_DIR:=${DATA_DIR}/socks5-meta}"
+: "${CLIENT_IMPORT_DIR:=${DATA_DIR}/client-import}"
 
 register_socks5_menu_items() {
   register_protocol_menu_item "SOCKS5" "配置向导" "socks5_wizard_flow"
@@ -339,12 +340,13 @@ show_socks5_parameters_for_service() {
     client_server="$(default_server_identity)"
   fi
 
-  local service_base node_name socks_uri curl_proxy client_port
+  local service_base node_name socks_uri curl_proxy stash_file client_port
   service_base="${service_name%.service}"
   node_name="SOCKS5-${service_base}"
   client_port="$(resolve_socks5_client_port "$listen_port")"
   socks_uri="$(build_socks5_uri "$client_server" "$client_port" "$username" "$password" "$node_name")"
   curl_proxy="$(build_socks5_curl_proxy "$client_server" "$client_port" "$username" "$password")"
+  stash_file="$(write_socks5_stash_profile "$service_name" "$client_server" "$client_port" "$username" "$password" "$node_name")"
 
   printf "\nSOCKS5 参数：\n"
   printf "  服务名      : %s\n" "$service_name"
@@ -363,6 +365,57 @@ show_socks5_parameters_for_service() {
 
   printf "\n测试命令：\n"
   printf "  curl -x '%s' https://api.ipify.org\n" "$curl_proxy"
+
+  printf "\nStash:\n"
+  printf "  配置文件    : %s\n" "$stash_file"
+  print_stash_yaml_sections "$stash_file"
+}
+
+write_socks5_stash_profile() {
+  local service_name="$1"
+  local server="$2"
+  local port="$3"
+  local username="$4"
+  local password="$5"
+  local proxy_name="$6"
+
+  local service_base stash_file
+  service_base="${service_name%.service}"
+  stash_file="${CLIENT_IMPORT_DIR}/${service_base}.stash.yaml"
+  mkdir -p "$CLIENT_IMPORT_DIR"
+
+  local proxy_yaml server_yaml user_yaml pass_yaml
+  proxy_yaml="$(yaml_quote "$proxy_name")"
+  server_yaml="$(yaml_quote "$server")"
+  user_yaml="$(yaml_quote "$username")"
+  pass_yaml="$(yaml_quote "$password")"
+
+  {
+    printf "mode: rule\n"
+    printf "log-level: info\n\n"
+    printf "proxies:\n"
+    printf "  - name: %s\n" "$proxy_yaml"
+    printf "    type: socks5\n"
+    printf "    server: %s\n" "$server_yaml"
+    printf "    port: %s\n" "$port"
+    if [[ -n "$username" ]]; then
+      printf "    username: %s\n" "$user_yaml"
+    fi
+    if [[ -n "$password" ]]; then
+      printf "    password: %s\n" "$pass_yaml"
+    fi
+    printf "    udp: true\n"
+    printf "\nproxy-groups:\n"
+    printf "  - name: PROXY\n"
+    printf "    type: select\n"
+    printf "    proxies:\n"
+    printf "      - %s\n" "$proxy_yaml"
+    printf "      - DIRECT\n"
+    printf "\nrules:\n"
+    printf "  - MATCH,PROXY\n"
+  } > "$stash_file"
+
+  printf "%s" "$stash_file"
 }
 
 show_socks5_parameters_flow() {

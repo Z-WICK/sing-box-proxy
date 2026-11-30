@@ -39,6 +39,10 @@ const PATHS = {
   ],
   moon: ['M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79Z'],
   monitor: ['M3 5h18v12H3z', 'M8 21h8', 'M12 17v4'],
+  gauge: ['M12 14l4-4', 'M3.34 19a10 10 0 1 1 17.32 0'],
+  arrowDown: ['M12 5v14', 'M19 12l-7 7-7-7'],
+  arrowUp: ['M12 19V5', 'M5 12l7-7 7 7'],
+  download: ['M12 3v12', 'M7 10l5 5 5-5', 'M5 21h14'],
 };
 
 export default function Icon({ name, size = 16, className = '' }) {

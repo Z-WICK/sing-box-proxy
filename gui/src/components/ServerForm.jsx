@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../api.js';
 
 const AGENT_LABELS = { '1password': '1Password', agent: 'ssh-agent', none: '无 Agent' };
@@ -194,7 +195,7 @@ function ManualForm({ initial, onCancel, onSave, onPicker }) {
 export default function ServerForm({ initial, existingHosts = [], onCancel, onSave }) {
   const [mode, setMode] = useState(initial ? 'manual' : 'picker');
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onCancel()}>
       {mode === 'picker' ? (
         <HostPicker existingHosts={existingHosts} onSave={onSave} onCancel={onCancel} onManual={() => setMode('manual')} />
@@ -206,6 +207,7 @@ export default function ServerForm({ initial, existingHosts = [], onCancel, onSa
           onPicker={initial ? null : () => setMode('picker')}
         />
       )}
-    </div>
+    </div>,
+    document.body,
   );
 }

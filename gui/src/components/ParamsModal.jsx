@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { PROTOCOL_LABELS } from '../api.js';
 import {
   findEndpoint,
@@ -78,13 +79,42 @@ function Value({ item, id, copied, onCopy }) {
   );
 }
 
-function CodeBlock({ item, id, copied, onCopy, onQr }) {
+function downloadTextFile(filename, content) {
+  const blob = new Blob([`${content}\n`], { type: 'text/yaml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+function CodeBlock({ item, id, copied, onCopy, onQr, downloadName }) {
   return (
     <div className="code-item">
       {item.key && <div className="code-label">{item.key}</div>}
-      <div className="code-box">
-        <code>{item.value}</code>
+      <div className={`code-box ${item.multiline ? 'multiline' : ''}`}>
+        {item.multiline ? (
+          <pre className="code-pre">
+            <code>{item.value}</code>
+          </pre>
+        ) : (
+          <code>{item.value}</code>
+        )}
         <div className="code-actions">
+          {downloadName && (
+            <button
+              type="button"
+              className="icon-btn ghost"
+              onClick={() => downloadTextFile(downloadName, item.value)}
+              title={`下载 ${downloadName}`}
+              aria-label={`下载 ${downloadName}`}
+            >
+              <Icon name="download" size={15} />
+            </button>
+          )}
           {onQr && (
             <button type="button" className="icon-btn ghost" onClick={onQr} title="显示二维码" aria-label="显示二维码">
               <Icon name="qr" size={15} />
@@ -100,18 +130,27 @@ function CodeBlock({ item, id, copied, onCopy, onQr }) {
 function SectionView({ section, index, copied, onCopy, onQr }) {
   const code = section.items.filter((i) => index !== 0 && isCodeLike(i));
   const fields = section.items.filter((i) => !code.includes(i));
+  const filePathItem = section.items.find((i) => i.key && /配置文件|文件/.test(i.key) && isPath(i.value));
+  const fileBaseName = filePathItem ? filePathItem.value.split('/').pop() : null;
   return (
     <div className="section-view">
-      {code.map((item, i) => (
-        <CodeBlock
-          key={`c${i}`}
-          item={item}
-          id={`${index}-c${i}`}
-          copied={copied}
-          onCopy={onCopy}
-          onQr={/^[a-z][a-z0-9+.-]*:\/\//i.test(item.value) ? () => onQr(item) : null}
-        />
-      ))}
+      {code.map((item, i) => {
+        const downloadName =
+          item.multiline && item.key && /完整配置/.test(item.key)
+            ? fileBaseName || `${section.title.toLowerCase()}.yaml`
+            : null;
+        return (
+          <CodeBlock
+            key={`c${i}`}
+            item={item}
+            id={`${index}-c${i}`}
+            copied={copied}
+            onCopy={onCopy}
+            downloadName={downloadName}
+            onQr={!item.multiline && /^[a-z][a-z0-9+.-]*:\/\//i.test(item.value) ? () => onQr(item) : null}
+          />
+        );
+      })}
       {fields.length > 0 && (
         <dl className="kv">
           {fields.map((item, i) =>
@@ -162,7 +201,7 @@ export default function ParamsModal({ title, protocol, unit, text, loading, erro
     return () => window.removeEventListener('resize', update);
   }, [activeTab, parsed.sections.length, loading, error]);
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal params-modal" role="dialog" aria-modal="true" aria-label={title}>
         <div className="params-head">
@@ -290,6 +329,7 @@ export default function ParamsModal({ title, protocol, unit, text, loading, erro
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

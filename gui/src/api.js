@@ -108,6 +108,55 @@ export async function runAction(serverId, action, answers, onText) {
   return Number.isNaN(exitCode) || exitCode === null ? -1 : exitCode;
 }
 
+/**
+ * 在远端服务器执行测速（默认使用 Cloudflare Speed Test，与 Surge 测速工具一致），
+ * 按 NDJSON 实时回调每个阶段与速度采样。
+ */
+export async function runSpeedtest(serverId, options, onEvent, signal) {
+  const res = await fetch(`/api/servers/${serverId}/speedtest`, {
+    method: 'POST',
+    headers: { 'x-sbp-token': token, 'content-type': 'application/json' },
+    body: JSON.stringify(options),
+    signal,
+  });
+  if (!res.ok) {
+    let message = `请求失败 (${res.status})`;
+    try {
+      message = (await res.json()).error || message;
+    } catch {
+      // ignore
+    }
+    throw new Error(message);
+  }
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    buf += decoder.decode(value || new Uint8Array(), { stream: !done });
+    let nl;
+    while ((nl = buf.indexOf('\n')) !== -1) {
+      const line = buf.slice(0, nl).trim();
+      buf = buf.slice(nl + 1);
+      if (!line || !line.startsWith('{')) continue;
+      try {
+        onEvent(JSON.parse(line));
+      } catch {
+        // 忽略非 JSON 行
+      }
+    }
+    if (done) break;
+  }
+  const tail = buf.trim();
+  if (tail && tail.startsWith('{')) {
+    try {
+      onEvent(JSON.parse(tail));
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function terminalUrl(serverId, mode, cols, rows) {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const params = new URLSearchParams({ server: serverId, mode, cols: String(cols), rows: String(rows), token });

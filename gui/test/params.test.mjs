@@ -24,6 +24,24 @@ Clash (Mihomo):
   配置文件    : /root/sing-box-proxy/data/client-import/sing-box-anytls.clash.yaml
   导入链接    : clash://install-config?url=http%3A%2F%2F203.0.113.7%3A18080%2Fx.yaml
 
+Stash:
+  配置文件    : /root/sing-box-proxy/data/client-import/sing-box-anytls.stash.yaml
+  导入链接    : stash://install-config?url=http%3A%2F%2F203.0.113.7%3A18080%2Fx.stash.yaml
+  节点配置    :
+  \`\`\`yaml
+  - name: "AnyTLS-sing-box-anytls"
+    type: anytls
+    server: "203.0.113.7"
+    port: 443
+  \`\`\`
+  完整配置    :
+  \`\`\`yaml
+  mode: rule
+
+  proxies:
+    - name: "AnyTLS-sing-box-anytls"
+  \`\`\`
+
 安全提示：导入链接包含凭据和 token 参数，请勿外传。
 `;
 
@@ -56,10 +74,23 @@ Surge 配置：
 describe('parseParams', () => {
   it('splits sections, key/value rows and notes', () => {
     const p = parseParams(ANYTLS);
-    assert.deepEqual(p.sections.map((s) => s.title), ['AnyTLS 导入参数', 'Surge', 'Egern', 'Clash (Mihomo)']);
+    assert.deepEqual(p.sections.map((s) => s.title), ['AnyTLS 导入参数', 'Surge', 'Egern', 'Clash (Mihomo)', 'Stash']);
     assert.deepEqual(p.sections[0].items[2], { key: '内部监听', value: '127.0.0.1:4443' });
     assert.equal(p.sections[1].items[0].key, '代理参数');
     assert.match(p.sections[1].items[0].value, /^AnyTLS-sing-box-anytls = anytls/);
+    assert.equal(p.sections[4].items[1].key, '导入链接');
+    assert.match(p.sections[4].items[1].value, /^stash:\/\/install-config\?url=/);
+    assert.equal(p.sections[4].items[2].key, '节点配置');
+    assert.equal(p.sections[4].items[2].multiline, true);
+    assert.equal(p.sections[4].items[2].lang, 'yaml');
+    assert.equal(
+      p.sections[4].items[2].value,
+      '- name: "AnyTLS-sing-box-anytls"\n  type: anytls\n  server: "203.0.113.7"\n  port: 443',
+    );
+    assert.equal(p.sections[4].items[3].key, '完整配置');
+    assert.equal(p.sections[4].items[3].multiline, true);
+    assert.match(p.sections[4].items[3].value, /^mode: rule\n\nproxies:\n  - name:/);
+    assert.ok(isCodeLike(p.sections[4].items[2]));
     assert.deepEqual(p.notes, ['安全提示：导入链接包含凭据和 token 参数，请勿外传。']);
     assert.equal(noteTone(p.notes[0]), 'warn');
   });

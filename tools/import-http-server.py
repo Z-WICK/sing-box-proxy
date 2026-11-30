@@ -8,7 +8,7 @@ import socketserver
 import urllib.parse
 
 ALLOWED_FILE_RE = re.compile(
-    r"^(?P<prefix>[A-Za-z0-9_.@-]+)-(?P<token>[A-Za-z0-9]{6,64})\.(surge\.conf|clash\.yaml|loon\.conf|egern\.uri)$"
+    r"^(?P<prefix>[A-Za-z0-9_.@-]+)-(?P<token>[A-Za-z0-9]{6,64})\.(surge\.conf|clash\.yaml|stash\.yaml|loon\.conf|egern\.uri)$"
 )
 
 

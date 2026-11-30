@@ -297,10 +297,6 @@ code {
     opacity: 0;
     transform: translateY(10px);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 @keyframes riseIn {
@@ -308,20 +304,12 @@ code {
     opacity: 0;
     transform: translateY(8px);
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 
 @keyframes panelFade {
   from {
     opacity: 0;
     transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -460,7 +448,7 @@ code {
 }
 
 .page-enter {
-  animation: pageEnter 0.34s var(--ease-spring) both;
+  animation: pageEnter 0.34s var(--ease-spring) backwards;
 }
 
 /* ---------------------------------------------------------------------------
@@ -1537,7 +1525,7 @@ code {
 }
 
 .tab-panel.is-active {
-  animation: panelFade 0.28s var(--ease-spring) both;
+  animation: panelFade 0.28s var(--ease-spring) backwards;
 }
 
 /* Services */
@@ -2347,6 +2335,26 @@ code {
   white-space: pre-wrap;
 }
 
+.code-box.multiline {
+  align-items: flex-start;
+}
+
+.code-pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre;
+  font-family: var(--font-mono);
+}
+
+.code-pre code {
+  overflow-wrap: normal;
+  white-space: pre;
+}
+
 .code-actions {
   display: flex;
   gap: 2px;
@@ -2799,6 +2807,291 @@ code {
 
 .log-line.info {
   color: #f0ab93;
+}
+
+/* ---------------------------------------------------------------------------
+   Speed Test Modal
+   --------------------------------------------------------------------------- */
+.modal.speed-modal {
+  width: min(680px, 100%);
+  gap: 16px;
+}
+
+.speed-head-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.speed-badge-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 11px;
+  background: var(--accent-wash);
+  color: var(--accent);
+  flex: none;
+}
+
+.speed-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.speed-controls-sub {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -6px;
+}
+
+.speed-preset,
+.speed-sizes {
+  display: inline-flex;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.speed-preset button,
+.speed-sizes button {
+  height: 28px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.18s var(--ease), color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.speed-preset button:hover:not(:disabled),
+.speed-sizes button:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.speed-preset button.active,
+.speed-sizes button.active {
+  background: var(--surface);
+  color: var(--accent-ink);
+  box-shadow: var(--shadow-sm);
+}
+
+.speed-preset button:disabled,
+.speed-sizes button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.speed-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.speed-stage-text {
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.speed-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.speed-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.speed-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  transition: border-color 0.22s var(--ease), background-color 0.22s var(--ease), box-shadow 0.22s var(--ease);
+}
+
+.speed-card.is-active {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  box-shadow: 0 0 0 3px var(--accent-wash);
+}
+
+.speed-card-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.speed-card-label > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.speed-card-value {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.speed-num {
+  font-size: 30px;
+  line-height: 1;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+}
+
+.speed-num.accent {
+  color: var(--accent-ink);
+}
+
+.speed-num.up {
+  color: var(--up);
+}
+
+.speed-unit {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  font-weight: 500;
+}
+
+.speed-pings {
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  height: 20px;
+}
+
+.ping-bar {
+  flex: 1;
+  height: var(--h, 12%);
+  border-radius: 3px;
+  background: var(--line-strong);
+  transition: height 0.28s var(--ease-spring), background-color 0.2s var(--ease);
+}
+
+.ping-bar.ok {
+  background: var(--accent);
+}
+
+.ping-bar.fail {
+  background: var(--down);
+}
+
+.speed-progress {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+
+.speed-progress > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 0.22s var(--ease);
+}
+
+.speed-progress.up > span {
+  background: var(--up);
+}
+
+.speed-chart-box {
+  padding: 14px 16px 12px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.speed-chart-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+  font-size: 12px;
+  color: var(--ink-2);
+}
+
+.speed-chart-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.speed-chart-tabs button {
+  padding: 2px 9px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+
+.speed-chart-tabs button:hover {
+  color: var(--ink);
+}
+
+.speed-chart-tabs button.active {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--ink);
+}
+
+.speed-svg {
+  display: block;
+  width: 100%;
+  height: 84px;
+  color: var(--accent);
+}
+
+.speed-svg.tone-up {
+  color: var(--up);
+}
+
+.speed-chart-empty {
+  display: grid;
+  place-items: center;
+  height: 84px;
+  font-size: 12.5px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 640px) {
+  .speed-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* ---------------------------------------------------------------------------
