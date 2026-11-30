@@ -98,13 +98,6 @@ emit('import_token', data.get('import_token'))
 PY
 }
 
-yaml_quote() {
-  local text="$1"
-  text="${text//\\/\\\\}"
-  text="${text//\"/\\\"}"
-  printf '"%s"' "$text"
-}
-
 url_encode() {
   python3 - "$1" <<'PY'
 import sys
@@ -188,9 +181,10 @@ write_client_import_profiles() {
     output_dir="$CLIENT_IMPORT_PUBLISH_DIR"
   fi
 
-  local surge_file clash_file loon_file egern_file
+  local surge_file clash_file stash_file loon_file egern_file
   surge_file="${output_dir}/${file_base}.surge.conf"
   clash_file="${output_dir}/${file_base}.clash.yaml"
+  stash_file="${output_dir}/${file_base}.stash.yaml"
   loon_file="${output_dir}/${file_base}.loon.conf"
   egern_file="${output_dir}/${file_base}.egern.uri"
 
@@ -249,6 +243,32 @@ EOF
     printf "  - MATCH,PROXY\n"
   } > "$clash_file"
 
+  {
+    printf "mode: rule\n"
+    printf "log-level: info\n\n"
+    printf "proxies:\n"
+    printf "  - name: %s\n" "$proxy_yaml"
+    printf "    type: anytls\n"
+    printf "    server: %s\n" "$server_yaml"
+    printf "    port: %s\n" "$port"
+    printf "    password: %s\n" "$password_yaml"
+    printf "    udp: true\n"
+    if [[ "$tls_enabled" == "true" ]]; then
+      if [[ -n "$sni" ]]; then
+        printf "    sni: %s\n" "$sni_yaml"
+      fi
+      printf "    skip-cert-verify: %s\n" "$skip_cert_verify"
+    fi
+    printf "\nproxy-groups:\n"
+    printf "  - name: PROXY\n"
+    printf "    type: select\n"
+    printf "    proxies:\n"
+    printf "      - %s\n" "$proxy_yaml"
+    printf "      - DIRECT\n"
+    printf "\nrules:\n"
+    printf "  - MATCH,PROXY\n"
+  } > "$stash_file"
+
   local loon_line
   loon_line="${proxy_name} = AnyTLS,${server},${port},\"${password}\",idle-session-check-interval=30,idle-session-timeout=30,min-idle-session=1,max-stream-count=1"
   if [[ "$tls_enabled" == "true" ]]; then
@@ -265,6 +285,7 @@ EOF
 
   printf "surge_file\t%s\n" "$surge_file"
   printf "clash_file\t%s\n" "$clash_file"
+  printf "stash_file\t%s\n" "$stash_file"
   printf "loon_file\t%s\n" "$loon_file"
   printf "egern_file\t%s\n" "$egern_file"
   printf "file_base\t%s\n" "$file_base"
@@ -285,6 +306,12 @@ ensure_client_import_http_service() {
   mkdir -p "$(dirname "$CLIENT_IMPORT_HTTP_SCRIPT")"
   mkdir -p "$CLIENT_IMPORT_PUBLISH_DIR"
 
+  local prev_script_hash new_script_hash
+  prev_script_hash=""
+  if [[ -f "$CLIENT_IMPORT_HTTP_SCRIPT" ]]; then
+    prev_script_hash="$(sha256sum "$CLIENT_IMPORT_HTTP_SCRIPT" 2>/dev/null | awk '{print $1}' || true)"
+  fi
+
   cat > "$CLIENT_IMPORT_HTTP_SCRIPT" <<'PY'
 #!/usr/bin/env python3
 import argparse
@@ -295,7 +322,7 @@ import re
 import socketserver
 import urllib.parse
 
-ALLOWED_FILE_RE = re.compile(r'^(?P<prefix>[A-Za-z0-9_.@-]+)-(?P<token>[A-Za-z0-9]{6,64})\.(surge\.conf|clash\.yaml|loon\.conf|egern\.uri)$')
+ALLOWED_FILE_RE = re.compile(r'^(?P<prefix>[A-Za-z0-9_.@-]+)-(?P<token>[A-Za-z0-9]{6,64})\.(surge\.conf|clash\.yaml|stash\.yaml|loon\.conf|egern\.uri)$')
 
 
 class ImportFileHandler(http.server.SimpleHTTPRequestHandler):
@@ -352,6 +379,7 @@ if __name__ == '__main__':
     main()
 PY
   chmod 700 "$CLIENT_IMPORT_HTTP_SCRIPT"
+  new_script_hash="$(sha256sum "$CLIENT_IMPORT_HTTP_SCRIPT" 2>/dev/null | awk '{print $1}' || true)"
 
   cat > "$service_file" <<EOF
 [Unit]
@@ -373,6 +401,8 @@ EOF
   systemctl enable "$CLIENT_IMPORT_HTTP_SERVICE" >/dev/null 2>&1 || true
   if ! systemctl is-active --quiet "$CLIENT_IMPORT_HTTP_SERVICE"; then
     systemctl start "$CLIENT_IMPORT_HTTP_SERVICE"
+  elif [[ -n "$prev_script_hash" && "$prev_script_hash" != "$new_script_hash" ]]; then
+    systemctl restart "$CLIENT_IMPORT_HTTP_SERVICE"
   fi
 }
 
@@ -395,7 +425,7 @@ clean_dir = pathlib.Path(os.environ['CLEAN_DIR'])
 service_base = os.environ['SERVICE_BASE']
 
 pattern = re.compile(
-    rf'^{re.escape(service_base)}-[A-Za-z0-9]{{6,64}}\.(surge\.conf|clash\.yaml|loon\.conf|egern\.uri)$'
+    rf'^{re.escape(service_base)}-[A-Za-z0-9]{{6,64}}\.(surge\.conf|clash\.yaml|stash\.yaml|loon\.conf|egern\.uri)$'
 )
 
 if clean_dir.is_dir():
@@ -572,10 +602,10 @@ clean_dir = pathlib.Path(os.environ['CLEAN_DIR'])
 service_base = os.environ['SERVICE_BASE']
 
 plain_pattern = re.compile(
-    rf'^{re.escape(service_base)}\.(surge\.conf|clash\.yaml|loon\.conf|egern\.uri)$'
+    rf'^{re.escape(service_base)}\.(surge\.conf|clash\.yaml|stash\.yaml|loon\.conf|egern\.uri)$'
 )
 token_pattern = re.compile(
-    rf'^{re.escape(service_base)}-[A-Za-z0-9]{{6,64}}\.(surge\.conf|clash\.yaml|loon\.conf|egern\.uri)$'
+    rf'^{re.escape(service_base)}-[A-Za-z0-9]{{6,64}}\.(surge\.conf|clash\.yaml|stash\.yaml|loon\.conf|egern\.uri)$'
 )
 
 if clean_dir.is_dir():
@@ -998,9 +1028,10 @@ PY
   local profile_data
   profile_data="$(write_client_import_profiles "$service_name" "$client_server" "$client_port" "$anytls_password" "$tls_enabled" "$client_sni" "$skip_cert_verify" "$import_token")"
 
-  local surge_file clash_file loon_file egern_file file_base surge_line loon_line egern_uri
+  local surge_file clash_file stash_file loon_file egern_file file_base surge_line loon_line egern_uri
   surge_file=""
   clash_file=""
+  stash_file=""
   loon_file=""
   egern_file=""
   file_base=""
@@ -1012,6 +1043,7 @@ PY
     case "$key" in
       surge_file) surge_file="$value" ;;
       clash_file) clash_file="$value" ;;
+      stash_file) stash_file="$value" ;;
       loon_file) loon_file="$value" ;;
       egern_file) egern_file="$value" ;;
       file_base) file_base="$value" ;;
@@ -1031,7 +1063,7 @@ PY
     fi
   fi
 
-  local host_for_url service_base surge_profile_url clash_profile_url loon_profile_url egern_uri_url surge_import_link clash_import_link
+  local host_for_url service_base surge_profile_url clash_profile_url stash_profile_url loon_profile_url egern_uri_url surge_import_link clash_import_link stash_import_link
   local import_query_suffix
   host_for_url="$(format_host_for_url "$client_server")"
   service_base="${service_name%.service}"
@@ -1045,10 +1077,12 @@ PY
 
   surge_profile_url="http://${host_for_url}:${CLIENT_IMPORT_HTTP_PORT}/${file_base}.surge.conf${import_query_suffix}"
   clash_profile_url="http://${host_for_url}:${CLIENT_IMPORT_HTTP_PORT}/${file_base}.clash.yaml${import_query_suffix}"
+  stash_profile_url="http://${host_for_url}:${CLIENT_IMPORT_HTTP_PORT}/${file_base}.stash.yaml${import_query_suffix}"
   loon_profile_url="http://${host_for_url}:${CLIENT_IMPORT_HTTP_PORT}/${file_base}.loon.conf${import_query_suffix}"
   egern_uri_url="http://${host_for_url}:${CLIENT_IMPORT_HTTP_PORT}/${file_base}.egern.uri${import_query_suffix}"
   surge_import_link="surge:///install-config?url=$(url_encode "$surge_profile_url")"
   clash_import_link="clash://install-config?url=$(url_encode "$clash_profile_url")&name=$(url_encode "$service_base")"
+  stash_import_link="stash://install-config?url=$(url_encode "$stash_profile_url")"
 
   printf "\nAnyTLS 导入参数：\n"
   printf "  服务器      : %s\n" "$client_server"
@@ -1092,6 +1126,14 @@ PY
     printf "  导入链接    : %s\n" "$clash_import_link"
   fi
 
+  printf "\nStash:\n"
+  printf "  配置文件    : %s\n" "$stash_file"
+  if [[ "$import_service_ready" == "true" ]]; then
+    printf "  配置链接    : %s\n" "$stash_profile_url"
+    printf "  导入链接    : %s\n" "$stash_import_link"
+  fi
+  print_stash_yaml_sections "$stash_file"
+
   if [[ "$publish_http_links" != "true" ]]; then
     cleanup_published_import_files_for_service "$service_name"
     disable_client_import_http_service_if_unused
@@ -1109,6 +1151,7 @@ PY
     printf "\n通用导入链接（HTTP）：\n"
     printf "  Surge 配置 : %s\n" "$surge_profile_url"
     printf "  Clash 配置 : %s\n" "$clash_profile_url"
+    printf "  Stash 配置 : %s\n" "$stash_profile_url"
     printf "  Loon 配置  : %s\n" "$loon_profile_url"
     printf "  Egern URI   : %s\n" "$egern_uri_url"
 

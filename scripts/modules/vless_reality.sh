@@ -13,6 +13,7 @@
 : "${VLESS_REALITY_HANDSHAKE_LISTEN_PORT:=18443}"
 : "${VLESS_REALITY_HANDSHAKE_FALLBACK_LISTEN_PORT:=18444}"
 : "${VLESS_REALITY_HANDSHAKE_FILTER_TAG:=reality-handshake-filter-in}"
+: "${CLIENT_IMPORT_DIR:=${DATA_DIR}/client-import}"
 
 register_vless_reality_menu_items() {
   register_protocol_menu_item "VLESS" "Reality 配置向导" "vless_reality_wizard_flow"
@@ -605,13 +606,15 @@ show_vless_reality_parameters_for_service() {
     public_key=""
   fi
 
-  local service_base node_name vless_uri client_port
+  local service_base node_name vless_uri stash_file client_port
   service_base="${service_name%.service}"
   node_name="VLESS-Reality-${service_base}"
   client_port="$(resolve_vless_reality_client_port "$listen_port")"
   vless_uri=""
+  stash_file=""
   if [[ -n "$public_key" && -n "$short_id" ]]; then
     vless_uri="$(build_vless_reality_uri "$client_server" "$client_port" "$uuid_value" "$server_name" "$public_key" "$short_id" "$flow_value" "$node_name")"
+    stash_file="$(write_vless_reality_stash_profile "$service_name" "$client_server" "$client_port" "$uuid_value" "$server_name" "$public_key" "$short_id" "$flow_value" "$node_name")"
   fi
 
   printf "\nVLESS Reality 参数：\n"
@@ -644,6 +647,71 @@ show_vless_reality_parameters_for_service() {
     printf "\nVLESS URI:\n"
     printf "  %s\n" "$vless_uri"
   fi
+
+  if [[ -n "$stash_file" ]]; then
+    printf "\nStash:\n"
+    printf "  配置文件    : %s\n" "$stash_file"
+    print_stash_yaml_sections "$stash_file"
+  fi
+}
+
+write_vless_reality_stash_profile() {
+  local service_name="$1"
+  local server="$2"
+  local port="$3"
+  local uuid_value="$4"
+  local server_name="$5"
+  local public_key="$6"
+  local short_id="$7"
+  local flow_value="$8"
+  local proxy_name="$9"
+
+  local service_base stash_file
+  service_base="${service_name%.service}"
+  stash_file="${CLIENT_IMPORT_DIR}/${service_base}.stash.yaml"
+  mkdir -p "$CLIENT_IMPORT_DIR"
+
+  local proxy_yaml server_yaml uuid_yaml sni_yaml pub_yaml sid_yaml flow_yaml
+  proxy_yaml="$(yaml_quote "$proxy_name")"
+  server_yaml="$(yaml_quote "$server")"
+  uuid_yaml="$(yaml_quote "$uuid_value")"
+  sni_yaml="$(yaml_quote "$server_name")"
+  pub_yaml="$(yaml_quote "$public_key")"
+  sid_yaml="$(yaml_quote "$short_id")"
+  flow_yaml="$(yaml_quote "$flow_value")"
+
+  {
+    printf "mode: rule\n"
+    printf "log-level: info\n\n"
+    printf "proxies:\n"
+    printf "  - name: %s\n" "$proxy_yaml"
+    printf "    type: vless\n"
+    printf "    server: %s\n" "$server_yaml"
+    printf "    port: %s\n" "$port"
+    printf "    uuid: %s\n" "$uuid_yaml"
+    printf "    tls: true\n"
+    printf "    udp: true\n"
+    if [[ -n "$flow_value" ]]; then
+      printf "    flow: %s\n" "$flow_yaml"
+    fi
+    if [[ -n "$server_name" ]]; then
+      printf "    servername: %s\n" "$sni_yaml"
+    fi
+    printf "    client-fingerprint: chrome\n"
+    printf "    reality-opts:\n"
+    printf "      public-key: %s\n" "$pub_yaml"
+    printf "      short-id: %s\n" "$sid_yaml"
+    printf "\nproxy-groups:\n"
+    printf "  - name: PROXY\n"
+    printf "    type: select\n"
+    printf "    proxies:\n"
+    printf "      - %s\n" "$proxy_yaml"
+    printf "      - DIRECT\n"
+    printf "\nrules:\n"
+    printf "  - MATCH,PROXY\n"
+  } > "$stash_file"
+
+  printf "%s" "$stash_file"
 }
 
 show_vless_reality_parameters_flow() {

@@ -55,12 +55,22 @@ assert_eq "443" "$(resolve_anytls_client_port 4443)" "invalid override fallback"
 
 profile_data="$(write_client_import_profiles "sing-box-anytls.service" "203.0.113.10" "$(resolve_anytls_client_port 4443)" "test-password" "true" "203.0.113.10" "true" "")"
 surge_file=""
+stash_file=""
 while IFS=$'\t' read -r key value; do
   if [[ "$key" == "surge_file" ]]; then
     surge_file="$value"
+  elif [[ "$key" == "stash_file" ]]; then
+    stash_file="$value"
   fi
 done <<< "$profile_data"
 assert_file_contains "$surge_file" "AnyTLS-sing-box-anytls = anytls, 203.0.113.10, 443" "generated Surge profile public port"
+assert_file_contains "$stash_file" "type: anytls" "generated Stash profile type"
+assert_file_contains "$stash_file" "port: 443" "generated Stash profile public port"
+assert_file_contains "$stash_file" 'sni: "203.0.113.10"' "generated Stash profile sni"
+assert_file_contains "$stash_file" "skip-cert-verify: true" "generated Stash profile skip-cert-verify"
+if grep -Fq "block-quic:" "$stash_file"; then
+  fail "generated Stash profile should not emit invalid block-quic"
+fi
 
 ANYTLS_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist.cfg"
 ANYTLS_PUBLIC_LISTEN_PORT=""

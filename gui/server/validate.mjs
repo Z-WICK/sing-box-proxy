@@ -117,3 +117,45 @@ export function validateAnswers(input) {
   }
   return { ok: true, value };
 }
+
+export function validateSpeedtest(input) {
+  if (input === undefined || input === null) {
+    return { ok: true, value: { mode: 'proxy', preset: 'apple', durationSec: 10, concurrency: 4, url: '' } };
+  }
+  if (typeof input !== 'object' || Array.isArray(input)) return fail('请求体必须是对象');
+
+  const mode = input.mode === undefined || input.mode === '' ? 'proxy' : String(input.mode);
+  if (mode !== 'proxy' && mode !== 'direct') return fail('测速模式仅支持 proxy 或 direct');
+
+  const preset = input.preset === undefined || input.preset === '' ? 'apple' : String(input.preset);
+  if (preset !== 'apple' && preset !== 'cloudflare' && preset !== 'custom') {
+    return fail('测速源仅支持 apple、cloudflare 或 custom');
+  }
+
+  const durationSec = input.durationSec === undefined || input.durationSec === '' ? 10 : Number(input.durationSec);
+  if (!Number.isInteger(durationSec) || durationSec < 3 || durationSec > 30) {
+    return fail('测速时长必须为 3-30 秒');
+  }
+
+  const concurrency = input.concurrency === undefined || input.concurrency === '' ? 4 : Number(input.concurrency);
+  if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    return fail('并发数必须为 1-8');
+  }
+
+  const url = String(input.url ?? '').trim();
+  if (preset === 'custom' && !url) return fail('自定义测速必须提供 URL');
+  if (url) {
+    if (url.length > 512 || /[\s\r\n\u0000]/.test(url)) return fail('测速地址不合法');
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return fail('测速地址不是合法 URL');
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return fail('测速地址仅支持 http 或 https');
+    }
+  }
+
+  return { ok: true, value: { mode, preset, durationSec, concurrency, url } };
+}

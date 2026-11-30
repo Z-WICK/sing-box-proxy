@@ -9,7 +9,7 @@ import { gunzipSync } from 'node:zlib';
 import { createApp, isAllowedOrigin, isLoopbackHost, tokenMatches } from '../server/index.mjs';
 import { agentCommand, buildBundle, buildTar, remoteAsRoot, shq, sshArgs } from '../server/ssh.mjs';
 import { ServerStore } from '../server/store.mjs';
-import { isValidUnit, parseLogLines, validateServer } from '../server/validate.mjs';
+import { isValidUnit, parseLogLines, validateServer, validateSpeedtest } from '../server/validate.mjs';
 
 const REPO_ROOT = new URL('../../', import.meta.url).pathname;
 
@@ -38,6 +38,27 @@ describe('validateServer', () => {
     assert.ok(!isValidUnit('-x.service'));
     assert.equal(parseLogLines(undefined), 200);
     assert.equal(parseLogLines('6000'), null);
+  });
+
+  it('validates speedtest parameters and rejects bad urls', () => {
+    assert.deepEqual(validateSpeedtest(undefined), {
+      ok: true,
+      value: { mode: 'proxy', preset: 'apple', durationSec: 10, concurrency: 4, url: '' },
+    });
+    assert.deepEqual(
+      validateSpeedtest({ mode: 'direct', preset: 'custom', durationSec: 15, concurrency: 2, url: 'https://mensura.cdn-apple.com/api/v1/gm/large' }),
+      {
+        ok: true,
+        value: { mode: 'direct', preset: 'custom', durationSec: 15, concurrency: 2, url: 'https://mensura.cdn-apple.com/api/v1/gm/large' },
+      },
+    );
+    assert.equal(validateSpeedtest({ mode: 'bogus' }).ok, false);
+    assert.equal(validateSpeedtest({ preset: 'bogus' }).ok, false);
+    assert.equal(validateSpeedtest({ preset: 'custom', url: '' }).ok, false);
+    assert.equal(validateSpeedtest({ durationSec: 60 }).ok, false);
+    assert.equal(validateSpeedtest({ concurrency: 16 }).ok, false);
+    assert.equal(validateSpeedtest({ preset: 'custom', url: 'file:///etc/passwd' }).ok, false);
+    assert.equal(validateSpeedtest({ preset: 'custom', url: 'https://a.com/x;rm -rf /' }).ok, false);
   });
 });
 

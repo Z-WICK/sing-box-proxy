@@ -8,22 +8,52 @@
 
 const SECTION_RE = /^(\S.*?)\s*[:：]\s*$/;
 const KV_RE = /^\s{2,}([^\s:：][^:：]{0,24}?)\s*[:：] (.*)$/;
+const LABEL_ONLY_RE = /^\s{2,}([^\s:：][^:：]{0,24}?)\s*[:：]\s*$/;
+const FENCE_START_RE = /^(\s{2,})```([a-zA-Z0-9_-]*)\s*$/;
 const ITEM_RE = /^\s{2,}(\S.*)$/;
 
 export function parseParams(text) {
   const sections = [];
   const notes = [];
   let current = null;
+  let pendingLabel = null;
+  let fence = null;
 
   for (const raw of String(text ?? '').split(/\r?\n/)) {
     const line = raw.replace(/\s+$/, '');
+
+    if (fence) {
+      if (/^\s*```\s*$/.test(line)) {
+        const value = fence.lines.join('\n').replace(/\n+$/, '');
+        if (value) {
+          current.items.push({ key: fence.label, value, multiline: true, lang: fence.lang });
+        }
+        fence = null;
+      } else {
+        const stripped = line.startsWith(fence.indent) ? line.slice(fence.indent.length) : line.replace(/^\s+/, '');
+        fence.lines.push(line ? stripped : '');
+      }
+      continue;
+    }
+
     if (!line.trim()) continue;
     let m;
     if (!/^\s/.test(line) && (m = line.match(SECTION_RE))) {
       current = { title: m[1].trim(), items: [] };
       sections.push(current);
+      pendingLabel = null;
       continue;
     }
+    if (current && (m = line.match(FENCE_START_RE))) {
+      fence = { indent: m[1], lang: m[2] || null, label: pendingLabel, lines: [] };
+      pendingLabel = null;
+      continue;
+    }
+    if (current && (m = line.match(LABEL_ONLY_RE))) {
+      pendingLabel = m[1].trim();
+      continue;
+    }
+    pendingLabel = null;
     if (current && (m = line.match(KV_RE))) {
       current.items.push({ key: m[1].trim(), value: m[2].trim() });
       continue;
@@ -33,6 +63,13 @@ export function parseParams(text) {
       continue;
     }
     notes.push(line.trim());
+  }
+
+  if (fence && current) {
+    const value = fence.lines.join('\n').replace(/\n+$/, '');
+    if (value) {
+      current.items.push({ key: fence.label, value, multiline: true, lang: fence.lang });
+    }
   }
 
   return { sections: sections.filter((s) => s.items.length > 0), notes };
@@ -50,8 +87,9 @@ export function isPath(value) {
   return /^\/[^\s]*$/.test(value);
 }
 
-/** 代码样式的长值：链接、代理行、命令等，适合放在代码块里整行复制。 */
+/** 代码样式的长值：链接、代理行、命令、多行配置块等，适合放在代码块里整段复制。 */
 export function isCodeLike(item) {
+  if (item.multiline) return true;
   if (isLink(item.value)) return true;
   if (!item.key) return true;
   return /代理参数|URI|深链/i.test(item.key);
