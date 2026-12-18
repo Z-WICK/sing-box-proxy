@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { api } from '../api.js';
+import { api, regionFlag } from '../api.js';
 
 const AGENT_LABELS = { '1password': '1Password', agent: 'ssh-agent', none: '无 Agent' };
 
@@ -125,6 +125,7 @@ function ManualForm({ initial, onCancel, onSave, onPicker }) {
     port: initial?.port ? String(initial.port) : '',
     user: initial?.user || '',
     identityFile: initial?.identityFile || '',
+    region: initial?.region || '',
   });
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -171,6 +172,19 @@ function ManualForm({ initial, onCancel, onSave, onPicker }) {
           <input value={form.user} onChange={set('user')} placeholder="root" />
         </label>
       </div>
+      <label>
+        地区（可选）
+        <input
+          value={form.region}
+          onChange={set('region')}
+          placeholder="两位国家代码，例如 US、HK、JP"
+          maxLength={2}
+          style={{ textTransform: 'uppercase' }}
+        />
+        <span className="form-hint">
+          用于配置分发时给节点名加国旗{regionFlag(form.region) ? `：${regionFlag(form.region)}` : ''}。
+        </span>
+      </label>
       <label>
         密钥路径（可选）
         <input value={form.identityFile} onChange={set('identityFile')} placeholder="~/.ssh/id_ed25519 或 1Password 导出的 .pub" />

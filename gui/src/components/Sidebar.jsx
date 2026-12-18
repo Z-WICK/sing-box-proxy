@@ -7,7 +7,7 @@ const THEMES = [
   { id: 'dark', icon: 'moon', label: '深色' },
 ];
 
-export default function Sidebar({ servers, statuses, selectedId, anyLoading, theme = 'system', onThemeChange, onSelect, onAdd }) {
+export default function Sidebar({ servers, statuses, selectedId, page = 'servers', anyLoading, theme = 'system', onThemeChange, onSelect, onOpenDist, onAdd }) {
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -32,6 +32,17 @@ export default function Sidebar({ servers, statuses, selectedId, anyLoading, the
         <span className="nav-name">全部节点</span>
         <span className="nav-count">{servers.length}</span>
       </button>
+      {onOpenDist && (
+        <button
+          type="button"
+          className={`nav-item nav-top nav-second ${page === 'dist' ? 'active' : ''}`}
+          onClick={onOpenDist}
+          aria-current={page === 'dist' ? 'page' : undefined}
+        >
+          <Icon name="cloud" />
+          <span className="nav-name">配置分发</span>
+        </button>
+      )}
 
       <nav className="nav-list" aria-label="服务器">
         {servers.map((server, idx) => (

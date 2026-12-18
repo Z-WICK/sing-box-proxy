@@ -61,6 +61,24 @@ export const api = {
   service: (id, unit, action) => request('POST', `/api/servers/${id}/service`, { unit, action }),
   logs: (id, unit, lines = 200) =>
     request('GET', `/api/servers/${id}/logs?unit=${encodeURIComponent(unit)}&lines=${lines}`),
+
+  // 配置分发
+  dist: () => request('GET', '/api/dist'),
+  distSetConfigDir: (configDir) => request('PUT', '/api/dist/config-dir', { configDir }),
+  distFile: (name) => request('GET', `/api/dist/files/${encodeURIComponent(name)}`),
+  distAssign: (assignments) => request('POST', '/api/dist/assign', { assignments }),
+  distSync: (items) => request('POST', '/api/dist/sync', { items }),
+  distNodeName: (id, name) => request('PUT', '/api/dist/node-name', { id, name }),
+  distRefreshServer: (id) => request('POST', `/api/dist/servers/${id}/refresh`),
+  mcStatus: () => request('GET', '/api/dist/mc'),
+  mcAliases: () => request('GET', '/api/dist/mc/aliases'),
+  mcBuckets: (alias) => request('GET', `/api/dist/mc/aliases/${encodeURIComponent(alias)}/buckets`),
+  saveTarget: (id, target) =>
+    id ? request('PUT', `/api/dist/targets/${id}`, target) : request('POST', '/api/dist/targets', target),
+  removeTarget: (id) => request('DELETE', `/api/dist/targets/${id}`),
+  targetRemote: (id) => request('GET', `/api/dist/targets/${id}/remote`),
+  targetUpload: (id, files) => request('POST', `/api/dist/targets/${id}/upload`, { files }),
+  targetPull: (id, file) => request('POST', `/api/dist/targets/${id}/pull`, { file }),
 };
 
 const EXIT_MARK = '\u0000SBP_EXIT:';
@@ -178,3 +196,10 @@ export const PROTOCOL_LABELS = {
 };
 
 export const PARAM_PROTOCOLS = new Set(['anytls', 'vless_reality', 'socks5', 'snell', 'trusttunnel']);
+
+/** 两位国家代码 → 国旗 emoji，例如 US → 🇺🇸。 */
+export function regionFlag(code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(c)) return '';
+  return String.fromCodePoint(...[...c].map((ch) => 0x1f1e6 + ch.charCodeAt(0) - 65));
+}
