@@ -7,6 +7,7 @@ import { dirname, extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { ScriptSyncer, SshError, agentCommand, explainSshFailure, runAgent, streamSsh } from './ssh.mjs';
+import { DistStore, listBuckets, listMcAliases, mcStatus } from './dist.mjs';
 import { runLocalProxySpeedtest } from './speedtest.mjs';
 import { listSshHosts } from './sshconfig.mjs';
 import { ServerStore } from './store.mjs';
@@ -145,7 +146,7 @@ function errorStatus(err) {
   return 500;
 }
 
-export function createApp({ store, syncer, token, sshHosts = listSshHosts, stream = streamSsh }) {
+export function createApp({ store, syncer, token, dist = null, sshHosts = listSshHosts, stream = streamSsh }) {
   const running = new Set();
 
   async function withServer(id, res, fn) {
@@ -335,6 +336,82 @@ export function createApp({ store, syncer, token, sshHosts = listSshHosts, strea
         }
       });
     }],
+    // ----- 配置分发 -----
+    ['GET', /^\/api\/dist$/, async (_req, res) => {
+      sendJson(res, 200, await dist.state());
+    }],
+    ['PUT', /^\/api\/dist\/config-dir$/, async (req, res) => {
+      await dist.setConfigDir((await readJson(req)).configDir);
+      sendJson(res, 200, await dist.state());
+    }],
+    ['GET', /^\/api\/dist\/files\/([^/]+)$/, async (_req, res, [name]) => {
+      sendJson(res, 200, { name: decodeURIComponent(name), content: await dist.fileContent(decodeURIComponent(name)) });
+    }],
+    ['POST', /^\/api\/dist\/assign$/, async (req, res) => {
+      const changed = await dist.assign((await readJson(req)).assignments);
+      sendJson(res, 200, { changed, state: await dist.state() });
+    }],
+    ['POST', /^\/api\/dist\/sync$/, async (req, res) => {
+      const changed = await dist.syncEntries((await readJson(req)).items);
+      sendJson(res, 200, { changed, state: await dist.state() });
+    }],
+    ['PUT', /^\/api\/dist\/node-name$/, async (req, res) => {
+      const body = await readJson(req);
+      if (typeof body.id !== 'string' || body.id.length > 200) return sendJson(res, 400, { error: '节点 id 不合法' });
+      await dist.setNodeName(body.id, body.name);
+      sendJson(res, 200, { state: await dist.state() });
+    }],
+    ['POST', /^\/api\/dist\/servers\/([\w-]+)\/refresh$/, async (_req, res, [id]) => {
+      await withServer(id, res, async (server) => {
+        try {
+          await syncer.ensure(server);
+          const { stdout } = await runAgent(server, ['status'], { timeoutMs: 120_000 });
+          let status;
+          try {
+            status = JSON.parse(stdout);
+          } catch {
+            throw new SshError(`无法解析远端状态输出：${stdout.slice(0, 200)}`);
+          }
+          const result = await dist.refreshServer(server, status.services || [], async (protocol, unit) => {
+            const out = await runAgent(server, ['params', protocol, unit], { timeoutMs: 120_000 });
+            return out.stdout;
+          });
+          sendJson(res, 200, result);
+        } catch (err) {
+          await dist.recordServerError(server, err.message);
+          throw err;
+        }
+      });
+    }],
+    ['GET', /^\/api\/dist\/mc$/, async (_req, res) => {
+      sendJson(res, 200, await mcStatus());
+    }],
+    ['GET', /^\/api\/dist\/mc\/aliases$/, async (_req, res) => {
+      sendJson(res, 200, { aliases: await listMcAliases() });
+    }],
+    ['GET', /^\/api\/dist\/mc\/aliases\/([\w-]+)\/buckets$/, async (_req, res, [alias]) => {
+      sendJson(res, 200, { buckets: await listBuckets(alias) });
+    }],
+    ['POST', /^\/api\/dist\/targets$/, async (req, res) => {
+      sendJson(res, 201, { target: await dist.saveTarget(null, await readJson(req)) });
+    }],
+    ['PUT', /^\/api\/dist\/targets\/([\w-]+)$/, async (req, res, [id]) => {
+      sendJson(res, 200, { target: await dist.saveTarget(id, await readJson(req)) });
+    }],
+    ['DELETE', /^\/api\/dist\/targets\/([\w-]+)$/, async (_req, res, [id]) => {
+      await dist.removeTarget(id);
+      sendJson(res, 200, { ok: true });
+    }],
+    ['GET', /^\/api\/dist\/targets\/([\w-]+)\/remote$/, async (_req, res, [id]) => {
+      sendJson(res, 200, await dist.remote(id));
+    }],
+    ['POST', /^\/api\/dist\/targets\/([\w-]+)\/upload$/, async (req, res, [id]) => {
+      sendJson(res, 200, { results: await dist.upload(id, (await readJson(req)).files) });
+    }],
+    ['POST', /^\/api\/dist\/targets\/([\w-]+)\/pull$/, async (req, res, [id]) => {
+      await dist.pull(id, (await readJson(req)).file);
+      sendJson(res, 200, { ok: true });
+    }],
   ];
 
   async function handle(req, res) {
@@ -354,6 +431,11 @@ export function createApp({ store, syncer, token, sshHosts = listSshHosts, strea
 
     if (!tokenMatches(token, req.headers['x-sbp-token'])) {
       sendJson(res, 401, { error: '访问令牌无效，请使用启动时打印的链接打开控制台' });
+      return;
+    }
+
+    if (url.pathname.startsWith('/api/dist') && !dist) {
+      sendJson(res, 503, { error: '配置分发未启用' });
       return;
     }
 
@@ -428,7 +510,8 @@ async function main() {
   const token = process.env.SBP_GUI_TOKEN || randomBytes(24).toString('hex');
   const store = await new ServerStore().load();
   const syncer = new ScriptSyncer(REPO_ROOT);
-  const app = createApp({ store, syncer, token });
+  const dist = await new DistStore({ repoRoot: REPO_ROOT, servers: store }).load();
+  const app = createApp({ store, syncer, token, dist });
 
   const httpServer = createServer((req, res) => {
     app.handle(req, res).catch((err) => {
@@ -442,6 +525,7 @@ async function main() {
     console.log('sing-box-proxy 图形控制台已启动');
     console.log(`  地址: ${url}`);
     console.log(`  服务器清单: ${store.file}`);
+    console.log(`  配置目录: ${dist.data.configDir || '（未设置）'}`);
     console.log('  按 Ctrl+C 退出');
     if (opts.open) openBrowser(url);
   });

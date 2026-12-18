@@ -55,7 +55,14 @@ export function validateServer(input) {
     }
   }
 
-  return { ok: true, value: { name, host, port, user, identityFile } };
+  // 地区：两位国家代码（ISO 3166-1），用于节点命名时加国旗，例如 US → 🇺🇸。
+  let region = null;
+  if (input.region !== undefined && input.region !== null && String(input.region).trim() !== '') {
+    region = String(input.region).trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(region)) return fail('地区必须是两位国家代码，例如 US、HK、JP');
+  }
+
+  return { ok: true, value: { name, host, port, user, identityFile, region } };
 }
 
 export function isValidUnit(unit) {

@@ -16,7 +16,7 @@ const REPO_ROOT = new URL('../../', import.meta.url).pathname;
 describe('validateServer', () => {
   it('accepts a minimal entry and normalizes empty fields to null', () => {
     const r = validateServer({ name: ' 东京 ', host: '203.0.113.10', port: '', user: '' });
-    assert.deepEqual(r, { ok: true, value: { name: '东京', host: '203.0.113.10', port: null, user: null, identityFile: null } });
+    assert.deepEqual(r, { ok: true, value: { name: '东京', host: '203.0.113.10', port: null, user: null, identityFile: null, region: null } });
   });
 
   it('rejects ssh option injection in host and user', () => {
@@ -168,7 +168,7 @@ describe('ssh config parsing', async () => {
     const text = [
       'Host *',
       '  IdentityAgent "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"',
-      'Host malibu',
+      'Host tokyo',
       '  HostName 1.2.3.4',
       'Host bisai 60.205.95.144',
       'Host *.internal !bad',
@@ -176,7 +176,7 @@ describe('ssh config parsing', async () => {
       'host=lower',
     ].join('\n');
     assert.deepEqual(parseHostAliases(text), [
-      { alias: 'malibu', otherNames: [] },
+      { alias: 'tokyo', otherNames: [] },
       { alias: 'bisai', otherNames: ['60.205.95.144'] },
       { alias: 'lower', otherNames: [] },
     ]);

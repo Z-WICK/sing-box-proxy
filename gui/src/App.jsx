@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, hasToken } from './api.js';
+import DistPage from './components/DistPage.jsx';
 import Overview from './components/Overview.jsx';
 import ServerDetail from './components/ServerDetail.jsx';
 import ServerForm from './components/ServerForm.jsx';
@@ -21,6 +22,7 @@ export default function App() {
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [selectedId, setSelectedId] = useState(null);
+  const [page, setPage] = useState('servers'); // 'servers' | 'dist'
   const [statuses, setStatuses] = useState({});
   const [editing, setEditing] = useState(null); // null | 'new' | server
   const [toasts, setToasts] = useState([]);
@@ -162,16 +164,23 @@ export default function App() {
       <Sidebar
         servers={servers}
         statuses={statuses}
-        selectedId={selectedId}
+        selectedId={page === 'dist' ? undefined : selectedId}
+        page={page}
         anyLoading={anyLoading}
         theme={theme}
         onThemeChange={setTheme}
-        onSelect={setSelectedId}
+        onSelect={(id) => {
+          setPage('servers');
+          setSelectedId(id);
+        }}
+        onOpenDist={() => setPage('dist')}
         onAdd={() => setEditing('new')}
       />
       <main className="main">
         {loadError && <div className="banner error">读取服务器清单失败：{loadError}</div>}
-        {selected ? (
+        {page === 'dist' ? (
+          <DistPage key="dist" notify={notify} />
+        ) : selected ? (
           <ServerDetail
             key={selected.id}
             server={selected}
