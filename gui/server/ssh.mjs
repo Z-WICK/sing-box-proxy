@@ -87,6 +87,9 @@ export function explainSshFailure(code, stderr) {
   if (/Host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/i.test(text)) {
     return '主机密钥校验失败（服务器指纹与 known_hosts 不一致）。请手动核实后更新 ~/.ssh/known_hosts。';
   }
+  if (/base64: .*not found/i.test(text)) {
+    return '远端缺少 base64 命令，无法写入脚本。请安装 coreutils/busybox（或 tar）后重试。';
+  }
   if (code === 255) {
     return `SSH 连接失败：${text.split('\n').pop() || '未知错误'}`;
   }
@@ -252,7 +255,36 @@ export async function buildBundle(repoRoot) {
   if (!files.some((f) => f.path === 'scripts/sing-box-proxy-manager.sh')) {
     throw new Error(`未在 ${repoRoot} 找到 scripts/sing-box-proxy-manager.sh`);
   }
-  return { hash: hashFiles(files), archive: gzipSync(buildTar(files)), fileCount: files.length };
+  return { hash: hashFiles(files), archive: gzipSync(buildTar(files)), files, fileCount: files.length };
+}
+
+/** 在远端用 tar 解包的安装命令，归档从 stdin 传入。 */
+export function buildTarInstall(hash) {
+  return [
+    'set -e',
+    `d=${shq(REMOTE_DIR)}`,
+    'mkdir -p "$d"',
+    'tar -xzf - -C "$d" --no-same-owner',
+    `printf %s ${shq(hash)} > ${shq(REMOTE_HASH_FILE)}`,
+  ].join('; ');
+}
+
+/**
+ * 远端没有 tar 时的兜底：生成一段 shell 脚本（经 stdin 交给远端 `sh -s`），
+ * 用 base64 逐文件写入。只依赖 POSIX sh + coreutils/busybox 的 base64、mkdir、chmod。
+ */
+export function buildBase64Install(files, hash) {
+  const lines = ['set -e', `d=${shq(REMOTE_DIR)}`, 'mkdir -p "$d"'];
+  for (const file of files) {
+    const target = `${REMOTE_DIR}/${file.path}`;
+    const mode = /\.(sh|py)$/.test(file.path) ? '755' : '644';
+    const dir = target.slice(0, target.lastIndexOf('/'));
+    if (dir && dir !== REMOTE_DIR) lines.push(`mkdir -p ${shq(dir)}`);
+    lines.push(`printf %s ${shq(file.content.toString('base64'))} | base64 -d > ${shq(target)}`);
+    lines.push(`chmod ${mode} ${shq(target)}`);
+  }
+  lines.push(`printf %s ${shq(hash)} > ${shq(REMOTE_HASH_FILE)}`);
+  return `${lines.join('\n')}\n`;
 }
 
 export class ScriptSyncer {
@@ -293,17 +325,18 @@ export class ScriptSyncer {
       }
     }
 
-    const install = [
-      'set -e',
-      `d=${shq(REMOTE_DIR)}`,
-      'mkdir -p "$d"',
-      'tar -xzf - -C "$d" --no-same-owner',
-      `printf %s ${shq(bundle.hash)} > ${shq(REMOTE_HASH_FILE)}`,
-    ].join('; ');
-    const result = await runSsh(server, remoteAsRoot(`sh -c ${shq(install)}`), {
+    let result = await runSsh(server, remoteAsRoot(`sh -c ${shq(buildTarInstall(bundle.hash))}`), {
       input: bundle.archive,
       timeoutMs: 60_000,
     });
+    if (result.code !== 0 && /tar: .*not found/i.test(result.stderr)) {
+      // 精简系统（如最小化安装的 AlmaLinux / 容器镜像）可能没有 tar，改用 base64 逐文件写入。
+      const fallback = buildBase64Install(bundle.files, bundle.hash);
+      result = await runSsh(server, remoteAsRoot('sh -s'), {
+        input: Buffer.from(fallback),
+        timeoutMs: 120_000,
+      });
+    }
     if (result.code !== 0) {
       throw new SshError(`同步脚本失败：${explainSshFailure(result.code, result.stderr)}`, result);
     }

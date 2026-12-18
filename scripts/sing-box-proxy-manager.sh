@@ -231,7 +231,7 @@ require_root() {
 require_commands() {
   local missing=()
   local cmd
-  for cmd in curl tar install awk sed grep mktemp uname systemctl find head cp date python3 realpath; do
+  for cmd in curl install awk sed grep mktemp uname systemctl find head cp date python3 realpath; do
     if ! command -v "$cmd" >/dev/null 2>&1; then
       missing+=("$cmd")
     fi
@@ -794,6 +794,27 @@ current_version() {
   "$bin" version 2>/dev/null | head -n1 | sed -E 's/.*version[[:space:]]+([^[:space:]]+).*/\1/'
 }
 
+# 解压 tar.gz：优先用 tar，精简系统（最小化安装的 AlmaLinux / 容器镜像）没有 tar 时用 python3。
+extract_tar_gz() {
+  local archive_path="$1"
+  local dest_dir="$2"
+  if command -v tar >/dev/null 2>&1; then
+    tar -xzf "$archive_path" -C "$dest_dir"
+    return $?
+  fi
+  python3 - "$archive_path" "$dest_dir" <<'PY'
+import sys
+import tarfile
+
+archive_path, dest_dir = sys.argv[1], sys.argv[2]
+with tarfile.open(archive_path, "r:gz") as archive:
+    try:
+        archive.extractall(dest_dir, filter="data")
+    except TypeError:  # Python < 3.12 不支持 filter 参数
+        archive.extractall(dest_dir)
+PY
+}
+
 download_release() {
   local version="$1"
   local arch="$2"
@@ -806,7 +827,7 @@ download_release() {
   info "正在下载: ${archive_url}"
   curl -fL --retry 3 --connect-timeout 10 "$archive_url" -o "$archive_path" || die "下载失败。"
 
-  tar -xzf "$archive_path" -C "$workspace" || die "解压失败。"
+  extract_tar_gz "$archive_path" "$workspace" || die "解压失败。"
 
   extracted_bin="$(find "$workspace" -type f -name sing-box | head -n1 || true)"
   if [[ -z "$extracted_bin" ]]; then

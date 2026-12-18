@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 import { gunzipSync } from 'node:zlib';
 import { createApp, isAllowedOrigin, isLoopbackHost, tokenMatches } from '../server/index.mjs';
-import { agentCommand, buildBundle, buildTar, remoteAsRoot, shq, sshArgs } from '../server/ssh.mjs';
+import { agentCommand, buildBase64Install, buildBundle, buildTar, remoteAsRoot, shq, sshArgs, REMOTE_DIR } from '../server/ssh.mjs';
 import { ServerStore } from '../server/store.mjs';
 import { isValidUnit, parseLogLines, validateServer, validateSpeedtest } from '../server/validate.mjs';
 
@@ -106,6 +106,27 @@ describe('script bundle', () => {
   it('pads entries to 512-byte blocks', () => {
     const tar = buildTar([{ path: 'a.txt', content: Buffer.from('hi') }], 0);
     assert.equal(tar.length, 512 + 512 + 1024);
+  });
+
+  it('writes every file with the base64 fallback when tar is unavailable', () => {
+    const script = buildBase64Install(
+      [
+        { path: 'scripts/a.sh', content: Buffer.from('#!/bin/sh\necho 同步 🚀 "$1"\n') },
+        { path: 'tools/b.py', content: Buffer.from('print("hi")\n') },
+      ],
+      'deadbeef',
+    );
+    assert.doesNotMatch(script, /\btar\b/);
+    const dir = mkdtempSync(join(tmpdir(), 'sbp-b64-'));
+    try {
+      execFileSync('sh', ['-s'], { input: script.replaceAll(REMOTE_DIR, dir) });
+      assert.equal(readFileSync(join(dir, 'scripts/a.sh'), 'utf8'), '#!/bin/sh\necho 同步 🚀 "$1"\n');
+      assert.equal(readFileSync(join(dir, 'tools/b.py'), 'utf8'), 'print("hi")\n');
+      assert.ok(statSync(join(dir, 'scripts/a.sh')).mode & 0o100);
+      assert.equal(readFileSync(join(dir, '.gui-sync-hash'), 'utf8'), 'deadbeef');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
