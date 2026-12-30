@@ -10,6 +10,7 @@
 : "${ANYTLS_STANDARD_KEY_PATH:=/etc/sing-box/key.pem}"
 : "${ANYTLS_PUBLIC_LISTEN_PORT:=}"
 : "${ANYTLS_HAPROXY_CONFIG_PATH:=/etc/haproxy/haproxy.cfg}"
+: "${ANYTLS_NGINX_CONFIG_PATH:=}"
 : "${ANYTLS_METADATA_DIR:=${DATA_DIR}/metadata}"
 : "${CLIENT_IMPORT_DIR:=${DATA_DIR}/client-import}"
 : "${CLIENT_IMPORT_PUBLISH_DIR:=${DATA_DIR}/client-import-publish}"
@@ -24,7 +25,7 @@ register_anytls_menu_items() {
 
 resolve_anytls_client_port() {
   local internal_port="$1"
-  resolve_public_listen_port "$internal_port" "${ANYTLS_PUBLIC_LISTEN_PORT:-}" "${ANYTLS_HAPROXY_CONFIG_PATH:-${PUBLIC_HAPROXY_CONFIG_PATH:-/etc/haproxy/haproxy.cfg}}"
+  resolve_public_listen_port "$internal_port" "${ANYTLS_PUBLIC_LISTEN_PORT:-}" "${ANYTLS_HAPROXY_CONFIG_PATH:-${PUBLIC_HAPROXY_CONFIG_PATH:-/etc/haproxy/haproxy.cfg}}" "${ANYTLS_NGINX_CONFIG_PATH:-${PUBLIC_NGINX_CONFIG_PATH:-/etc/nginx/nginx.conf}}"
 }
 
 metadata_path_for_service() {

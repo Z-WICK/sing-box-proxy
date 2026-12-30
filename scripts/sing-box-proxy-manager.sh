@@ -57,6 +57,7 @@ SCRIPT_SOURCE_PATH="${BASH_SOURCE[0]-$0}"
 SCRIPT_DIR="$(cd -- "$(dirname "${SCRIPT_SOURCE_PATH}")" && pwd)"
 MODULES_DIR="${SCRIPT_DIR}/modules"
 : "${PUBLIC_HAPROXY_CONFIG_PATH:=/etc/haproxy/haproxy.cfg}"
+: "${PUBLIC_NGINX_CONFIG_PATH:=/etc/nginx/nginx.conf}"
 
 COLOR_RESET='\033[0m'
 COLOR_RED='\033[31m'
@@ -582,15 +583,9 @@ is_valid_public_listen_port() {
   (( port >= 1 && port <= 65535 ))
 }
 
-detect_public_listen_port() {
+detect_haproxy_public_listen_port() {
   local internal_port="$1"
-  local override_port="${2:-}"
-  local haproxy_config_path="${3:-${PUBLIC_HAPROXY_CONFIG_PATH:-/etc/haproxy/haproxy.cfg}}"
-
-  if is_valid_public_listen_port "$override_port"; then
-    printf "%s" "$override_port"
-    return 0
-  fi
+  local haproxy_config_path="$2"
 
   if [[ -z "$haproxy_config_path" || ! -f "$haproxy_config_path" ]]; then
     return 1
@@ -694,13 +689,318 @@ raise SystemExit(1)
 PY
 }
 
+detect_nginx_stream_public_listen_port() {
+  local internal_port="$1"
+  local nginx_config_path="$2"
+
+  if [[ -z "$nginx_config_path" || ! -f "$nginx_config_path" ]]; then
+    return 1
+  fi
+
+  PUBLIC_NGINX_CONFIG="$nginx_config_path" \
+  PUBLIC_INTERNAL_PORT="$internal_port" \
+  python3 - <<'PY'
+import glob
+import os
+import re
+
+root_config_path = os.environ['PUBLIC_NGINX_CONFIG']
+try:
+    internal_port = int(os.environ['PUBLIC_INTERNAL_PORT'])
+except (TypeError, ValueError):
+    raise SystemExit(1)
+
+if not os.path.isfile(root_config_path):
+    raise SystemExit(1)
+
+nginx_base_dir = os.path.dirname(os.path.abspath(root_config_path))
+SKIP_TOP_BLOCKS = {'http', 'mail', 'events'}
+
+
+def tokenize_nginx(text):
+    tokens = []
+    buf = []
+    has_token = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch in (' ', '\t', '\r', '\n'):
+            if has_token:
+                tokens.append((''.join(buf), False))
+                buf = []
+                has_token = False
+            i += 1
+            continue
+        if ch == '#' and not has_token:
+            while i < n and text[i] != '\n':
+                i += 1
+            continue
+        if ch in ('{', '}', ';'):
+            if has_token:
+                tokens.append((''.join(buf), False))
+                buf = []
+                has_token = False
+            tokens.append((ch, True))
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            has_token = True
+            i += 1
+            while i < n and text[i] != quote:
+                if text[i] == '\\' and i + 1 < n:
+                    i += 1
+                buf.append(text[i])
+                i += 1
+            if i < n:
+                i += 1
+            continue
+        if ch == '\\' and i + 1 < n:
+            has_token = True
+            i += 1
+            buf.append(text[i])
+            i += 1
+            continue
+        has_token = True
+        buf.append(ch)
+        i += 1
+    if has_token:
+        tokens.append((''.join(buf), False))
+    return tokens
+
+
+def parse_tokens(tokens, pos=0):
+    stmts = []
+    args = []
+    n = len(tokens)
+    while pos < n:
+        val, is_punct = tokens[pos]
+        pos += 1
+        if is_punct:
+            if val == ';':
+                if args:
+                    stmts.append(('directive', args))
+                    args = []
+            elif val == '{':
+                body, pos = parse_tokens(tokens, pos)
+                stmts.append(('block', args, body))
+                args = []
+            elif val == '}':
+                if args:
+                    stmts.append(('directive', args))
+                return stmts, pos
+        else:
+            args.append(val)
+    if args:
+        stmts.append(('directive', args))
+    return stmts, pos
+
+
+def resolve_include_paths(pattern, current_file):
+    if os.path.isabs(pattern):
+        matches = sorted(glob.glob(pattern))
+    else:
+        matches = sorted(glob.glob(os.path.join(nginx_base_dir, pattern)))
+        if not matches:
+            cur_dir = os.path.dirname(os.path.abspath(current_file))
+            if cur_dir != nginx_base_dir:
+                matches = sorted(glob.glob(os.path.join(cur_dir, pattern)))
+    return [p for p in matches if os.path.isfile(p)]
+
+
+def load_expanded_stmts(file_path, active_files, depth=0):
+    real = os.path.realpath(file_path)
+    if real in active_files or depth > 16:
+        return []
+    try:
+        with open(file_path, 'r', encoding='utf-8', errors='replace') as fp:
+            raw = fp.read()
+    except OSError:
+        return []
+    stmts, _ = parse_tokens(tokenize_nginx(raw))
+    return expand_stmts(stmts, file_path, active_files | {real}, depth)
+
+
+def expand_stmts(stmts, current_file, active_files, depth):
+    out = []
+    for stmt in stmts:
+        if stmt[0] == 'directive':
+            args = stmt[1]
+            if len(args) == 2 and args[0] == 'include':
+                for inc_path in resolve_include_paths(args[1], current_file):
+                    out.extend(load_expanded_stmts(inc_path, active_files, depth + 1))
+                continue
+            out.append(stmt)
+        else:
+            header = stmt[1]
+            body = stmt[2]
+            block_name = header[0].lower() if header else ''
+            if block_name in SKIP_TOP_BLOCKS:
+                out.append(('block', header, []))
+            else:
+                out.append(('block', header, expand_stmts(body, current_file, active_files, depth)))
+    return out
+
+
+def split_host_port(value):
+    if not value or value.startswith('unix:'):
+        return None, None
+    if value.isdigit():
+        return '', int(value)
+    if value.startswith('['):
+        m = re.match(r'^\[([^\]]+)\]:([0-9]+)$', value)
+        if m:
+            return m.group(1).lower(), int(m.group(2))
+        return None, None
+    m = re.match(r'^([^:]+):([0-9]+)$', value)
+    if m:
+        return m.group(1).lower(), int(m.group(2))
+    return None, None
+
+
+def is_loopback_host(host):
+    return host in ('localhost', '::1') or host.startswith('127.')
+
+
+def is_local_backend_host(host):
+    return is_loopback_host(host) or host in ('', '0.0.0.0', '::', '*')
+
+
+def parse_local_target_port(value):
+    host, port = split_host_port(value)
+    if port is None or not (1 <= port <= 65535):
+        return None
+    if not is_local_backend_host(host):
+        return None
+    return port
+
+
+def parse_public_listen_port(args):
+    if len(args) < 2:
+        return None
+    opts = [opt.lower() for opt in args[2:]]
+    if 'udp' in opts:
+        return None
+    host, port = split_host_port(args[1])
+    if port is None or not (1 <= port <= 65535):
+        return None
+    if is_loopback_host(host):
+        return None
+    return port
+
+
+top_stmts = load_expanded_stmts(root_config_path, frozenset())
+stream_stmts = []
+saw_http_or_stream = False
+for stmt in top_stmts:
+    if stmt[0] == 'block' and stmt[1]:
+        bname = stmt[1][0].lower()
+        if bname == 'stream':
+            saw_http_or_stream = True
+            stream_stmts.extend(stmt[2])
+        elif bname in SKIP_TOP_BLOCKS:
+            saw_http_or_stream = True
+
+if not saw_http_or_stream:
+    stream_stmts = top_stmts
+
+matching_upstreams = set()
+var_targets = {}
+servers = []
+
+for stmt in stream_stmts:
+    if stmt[0] != 'block' or not stmt[1]:
+        continue
+    header = stmt[1]
+    body = stmt[2]
+    bname = header[0].lower()
+    if bname == 'upstream' and len(header) >= 2:
+        uname = header[1]
+        for item in body:
+            if item[0] == 'directive' and len(item[1]) >= 2 and item[1][0].lower() == 'server':
+                if 'down' in [opt.lower() for opt in item[1][2:]]:
+                    continue
+                if parse_local_target_port(item[1][1]) == internal_port:
+                    matching_upstreams.add(uname)
+                    break
+    elif bname in ('map', 'split_clients') and len(header) >= 3:
+        var_name = header[2]
+        if var_name.startswith('$'):
+            targets = var_targets.setdefault(var_name, [])
+            for item in body:
+                if item[0] == 'directive' and len(item[1]) == 2:
+                    targets.append(item[1][1])
+    elif bname == 'server':
+        listen_ports = []
+        proxy_targets = []
+        for item in body:
+            if item[0] != 'directive' or not item[1]:
+                continue
+            dname = item[1][0].lower()
+            if dname == 'listen':
+                p = parse_public_listen_port(item[1])
+                if p is not None and p not in listen_ports:
+                    listen_ports.append(p)
+            elif dname == 'proxy_pass' and len(item[1]) >= 2:
+                proxy_targets.append(item[1][1])
+        if listen_ports and proxy_targets:
+            servers.append((listen_ports, proxy_targets))
+
+
+def target_reaches_internal_port(target, seen_vars=frozenset()):
+    if parse_local_target_port(target) == internal_port:
+        return True
+    if target in matching_upstreams:
+        return True
+    if target.startswith('$') and target in var_targets and target not in seen_vars:
+        next_seen = seen_vars | {target}
+        return any(target_reaches_internal_port(val, next_seen) for val in var_targets[target])
+    return False
+
+
+for listen_ports, proxy_targets in servers:
+    if any(target_reaches_internal_port(t) for t in proxy_targets):
+        print(listen_ports[0])
+        raise SystemExit(0)
+
+raise SystemExit(1)
+PY
+}
+
+detect_public_listen_port() {
+  local internal_port="$1"
+  local override_port="${2:-}"
+  local haproxy_config_path="${3:-${PUBLIC_HAPROXY_CONFIG_PATH:-/etc/haproxy/haproxy.cfg}}"
+  local nginx_config_path="${4:-${PUBLIC_NGINX_CONFIG_PATH:-/etc/nginx/nginx.conf}}"
+  local detected_port
+
+  if is_valid_public_listen_port "$override_port"; then
+    printf "%s" "$override_port"
+    return 0
+  fi
+
+  if detected_port="$(detect_haproxy_public_listen_port "$internal_port" "$haproxy_config_path" 2>/dev/null)" && is_valid_public_listen_port "$detected_port"; then
+    printf "%s" "$detected_port"
+    return 0
+  fi
+
+  if detected_port="$(detect_nginx_stream_public_listen_port "$internal_port" "$nginx_config_path" 2>/dev/null)" && is_valid_public_listen_port "$detected_port"; then
+    printf "%s" "$detected_port"
+    return 0
+  fi
+
+  return 1
+}
+
 resolve_public_listen_port() {
   local internal_port="$1"
   local override_port="${2:-}"
   local haproxy_config_path="${3:-${PUBLIC_HAPROXY_CONFIG_PATH:-/etc/haproxy/haproxy.cfg}}"
+  local nginx_config_path="${4:-${PUBLIC_NGINX_CONFIG_PATH:-/etc/nginx/nginx.conf}}"
   local public_port
 
-  public_port="$(detect_public_listen_port "$internal_port" "$override_port" "$haproxy_config_path" 2>/dev/null || true)"
+  public_port="$(detect_public_listen_port "$internal_port" "$override_port" "$haproxy_config_path" "$nginx_config_path" 2>/dev/null || true)"
   printf "%s" "${public_port:-$internal_port}"
 }
 

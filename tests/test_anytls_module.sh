@@ -39,6 +39,7 @@ ANYTLS_METADATA_DIR="${ROOT_DIR}/tests/fixtures/data/metadata"
 CLIENT_IMPORT_DIR="${ANYTLS_TEST_TMP}/client-import"
 CLIENT_IMPORT_PUBLISH_DIR="${ANYTLS_TEST_TMP}/client-import-publish"
 ANYTLS_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/haproxy-anytls.cfg"
+ANYTLS_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist-nginx.conf"
 ANYTLS_PUBLIC_LISTEN_PORT=""
 
 # shellcheck source=/dev/null
@@ -73,7 +74,12 @@ if grep -Fq "block-quic:" "$stash_file"; then
 fi
 
 ANYTLS_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist.cfg"
+ANYTLS_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist-nginx.conf"
 ANYTLS_PUBLIC_LISTEN_PORT=""
 assert_eq "4443" "$(resolve_anytls_client_port 4443)" "missing HAProxy config fallback"
+
+ANYTLS_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/nginx-stream/nginx.conf"
+assert_eq "443" "$(resolve_anytls_client_port 2443)" "Nginx stream SNI map+upstream port"
+assert_eq "5555" "$(resolve_anytls_client_port 5555)" "Nginx stream unmatched internal port fallback"
 
 printf "ok\n"

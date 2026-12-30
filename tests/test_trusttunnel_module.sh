@@ -33,6 +33,7 @@ trap cleanup EXIT
 DATA_DIR="${TRUSTTUNNEL_TEST_TMP}/data"
 TOOLS_DIR="${ROOT_DIR}/tools"
 PUBLIC_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/haproxy-anytls.cfg"
+PUBLIC_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist-nginx.conf"
 # Load shared manager helpers without entering the interactive menu.
 source <(sed '$d' "${ROOT_DIR}/scripts/sing-box-proxy-manager.sh")
 

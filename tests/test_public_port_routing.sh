@@ -19,6 +19,7 @@ assert_eq() {
 DATA_DIR="${ROOT_DIR}/tests/fixtures/data"
 TOOLS_DIR="${ROOT_DIR}/tools"
 PUBLIC_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/haproxy-anytls.cfg"
+PUBLIC_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist-nginx.conf"
 SNELL_FETCH_LATEST_RELEASES="false"
 
 # Load the shared manager helpers without entering the interactive menu.
@@ -48,11 +49,22 @@ assert_eq "2054" "$(resolve_socks5_client_port 4443)" "SOCKS5 explicit public po
 assert_eq "2055" "$(resolve_snell_client_port 4443)" "Snell explicit public port"
 
 PUBLIC_HAPROXY_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist.cfg"
+PUBLIC_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/does-not-exist-nginx.conf"
 VLESS_REALITY_PUBLIC_LISTEN_PORT=""
 SOCKS5_PUBLIC_LISTEN_PORT=""
 SNELL_PUBLIC_LISTEN_PORT=""
 assert_eq "4443" "$(resolve_vless_reality_client_port 4443)" "VLESS direct port fallback"
 assert_eq "4443" "$(resolve_socks5_client_port 4443)" "SOCKS5 direct port fallback"
 assert_eq "4443" "$(resolve_snell_client_port 4443)" "Snell direct port fallback"
+
+PUBLIC_NGINX_CONFIG_PATH="${ROOT_DIR}/tests/fixtures/nginx-stream/nginx.conf"
+assert_eq "443" "$(resolve_public_listen_port 2443)" "shared Nginx stream map+upstream resolver"
+assert_eq "443" "$(resolve_vless_reality_client_port 2443)" "VLESS Nginx stream public port"
+assert_eq "443" "$(resolve_socks5_client_port 2443)" "SOCKS5 Nginx stream public port"
+assert_eq "443" "$(resolve_snell_client_port 2443)" "Snell Nginx stream public port"
+assert_eq "9443" "$(resolve_public_listen_port 9444)" "Nginx stream direct IPv6 listener public port"
+assert_eq "18080" "$(resolve_public_listen_port 18080)" "Nginx http proxy_pass ignored"
+assert_eq "5354" "$(resolve_public_listen_port 5354)" "Nginx stream udp-only listener ignored"
+assert_eq "7444" "$(resolve_public_listen_port 7444)" "Nginx stream loopback listener ignored"
 
 printf "ok\n"
